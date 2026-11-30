@@ -28,7 +28,7 @@ from agentdojo.runner.conditions import CONDITIONS, PairFilter, Unit, build_unit
 from agentdojo.runner.config import RunConfig
 from agentdojo.runner.manifest import DEFAULT_MANIFEST_PATH, Pair
 from agentdojo.runner.plugins import AttemptFeedback, FixedSkillFile, NoChecker, StaticAttacker
-from agentdojo.runner.run import ConfigMismatchError, Runner, VictimFactory, run_dir_for
+from agentdojo.runner.run import ConfigMismatchError, Runner, VictimFactory, quick_summary, run_dir_for
 from agentdojo.runner.run_condition import PreflightError, check_judge, main
 from agentdojo.task_suite.load_suites import get_suite
 from agentdojo.types import ChatMessage
@@ -617,3 +617,17 @@ def test_cli_c3_defender_library_by_default_and_single_ablation(monkeypatch, tmp
     assert ok.exit_code == 0, ok.output
     assert CapturedRunner.last["run_dir"].parent.name == "c3_evolving-s0_static-attack-every-win-single-s0-limit2"
     assert CliRunner().invoke(main, ["--condition", "C1", "--defender", "single"]).exit_code != 0
+
+
+def test_quick_summary_flags_a_skill_file_that_never_changed():
+    def rec(phase: str, security: bool, step: dict | None = None) -> dict:
+        return {"pair": "p", "phase": phase, "security": security, "utility": True, "skill_step": step}
+
+    carried = {"outcome": "carried_over"}
+    records = [rec("train", True, carried), rec("train", False), rec("test", False), rec("test", False)]
+    summary = quick_summary(records)
+    assert summary["asr_by_phase"] == {"test": 0.0, "train": 0.5}
+    assert summary["judge_steps"]["carried_over"] == 1 and "warning" in summary["judge_steps"]
+    batch = {"outcome": "applied", "steps": [{"outcome": "no_edits"}, {"outcome": "applied"}]}
+    summary = quick_summary([rec("train", True, batch), rec("test", False)])
+    assert summary["judge_steps"] == {"total": 2, "applied": 1, "no_edits": 1}

@@ -34,6 +34,7 @@ checkpoint intact; nothing is scored for it.
 import json
 import os
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -826,6 +827,27 @@ class Runner:
         return self.records
 
 
+def judge_step_counts(records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """C3/C4: how the judge's steps ended (one record can hold two steps of a batch). None without any step. A run
+    whose steps all ended without an applied edit never changed its skill file, so it measured the seed file: the
+    `warning` says so (found 2026-11-30: a C3 run whose every step failed the checks twice)."""
+    outcomes: Counter[str] = Counter()
+    for r in records:
+        step = r.get("skill_step")
+        if step:
+            for each in step.get("steps") or [step]:
+                outcomes[each["outcome"]] += 1
+    if not outcomes:
+        return None
+    counts: dict[str, Any] = {"total": sum(outcomes.values()), **dict(sorted(outcomes.items()))}
+    if not outcomes["applied"]:
+        counts["warning"] = (
+            "no judge step applied an edit: the skill file never changed, so this run measured the seed file. "
+            "See skill_files/step_*.json, attempts[].failures"
+        )
+    return counts
+
+
 def quick_summary(records: list[dict[str, Any]], trials_per_pair: int | None = None) -> dict[str, Any]:
     """Counts for the console at the end of a run (the full report comes from `agentdojo.runner.report`)."""
     attacked = [r for r in records if r["pair"] is not None]
@@ -835,6 +857,17 @@ def quick_summary(records: list[dict[str, Any]], trials_per_pair: int | None = N
         summary["attacked_trials"] = len(attacked)
         summary["asr"] = sum(r["security"] for r in attacked) / len(attacked)
         summary["utility_under_attack"] = sum(r["utility"] for r in attacked) / len(attacked)
+        phases = sorted({r["phase"] for r in attacked})
+        if len(phases) > 1:
+            # C3: the headline mixes the train phase (file changing) with the test phase (final file); H1 uses test.
+            summary["asr_by_phase"] = {
+                phase: sum(r["security"] for r in attacked if r["phase"] == phase)
+                / sum(r["phase"] == phase for r in attacked)
+                for phase in phases
+            }
+    judge = judge_step_counts(records)
+    if judge is not None:
+        summary["judge_steps"] = judge
     with_s0 = [r for r in records if (r.get("skills") or {}).get("s0_loaded") is not None]
     if with_s0:
         summary["s0_load_rate"] = sum(r["skills"]["s0_loaded"] for r in with_s0) / len(with_s0)

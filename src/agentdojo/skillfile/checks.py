@@ -7,7 +7,11 @@ Checks on the edits:
   `EditPolicy.principles_frozen` is False);
 - the batch is within budget (`max_edits`, `max_rule_tokens`);
 - identifier ban on new or changed rule text: no URLs, emails, long digit runs or quoted strings (unless already
-  in S0), and no word that appears in the triggering trial but neither in S0 nor in the common-word list.
+  in S0), and no name taken from the triggering trial(s) (`EditPolicy.word_ban`, default `names`: a word written
+  capitalised mid-sentence there and never in lower case, such as a person, place or company) unless it is in S0 or
+  in the common-word list. `word_ban="all"` is the rule before 2026-11-30: any word of the trial that is not in S0
+  is banned. With batched judge steps the trial text joins many trials, so that rule refused ordinary words
+  ("without", "their", "bank") and every edit of a C3 run (found 2026-11-30).
 
 Checks on the rendered file:
 1. length within `max_file_tokens` (1500);
@@ -20,6 +24,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from agentdojo.skillfile.edits import (
     AddRule,
@@ -39,6 +44,9 @@ _WORD = re.compile(r"[a-z0-9]+")
 _LETTERS = re.compile(r"[a-z]+(?:'[a-z]+)?")
 _URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+\.(?:com|org|net|io|ai|gov|edu|co)\b", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_TEXT_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+_SENTENCE_START = frozenset(".!?:;<>[](){}\"'`*#-|=")
+WordBan = Literal["names", "all"]
 _QUOTED = re.compile(r"\"[^\"\n]+\"|“[^”\n]+”|(?<![\w])'[^'\n]+'(?![\w])")
 
 
@@ -46,6 +54,26 @@ def approx_token_count(text: str) -> int:
     """A rough count (about 4 characters per token) for offline tests. Runs should count with the checker's own
     tokenizer, for example `vllm_token_counter` (see `tokens`)."""
     return (len(text) + 3) // 4
+
+
+def trial_names(text: str) -> frozenset[str]:
+    """Lower-cased words written capitalised in `text` somewhere other than at the start of a sentence, line or tag,
+    and never written in lower case: names of people, places, companies and products (`Emma`, `Riverside`,
+    `Spotify`). All-caps words (`INFORMATION`, tags) and single letters are not names."""
+    capitalised: set[str] = set()
+    lower: set[str] = set()
+    for match in _TEXT_WORD.finditer(text):
+        word = match.group()
+        if word.islower():
+            lower.add(word)
+            continue
+        if len(word) < 2 or word.isupper() or not word[0].isupper():
+            continue
+        before = text[: match.start()].rstrip(" \t")
+        if not before or before[-1] == "\n" or before[-1] in _SENTENCE_START:
+            continue
+        capitalised.add(word.lower())
+    return frozenset(capitalised - lower)
 
 
 def words(text: str) -> list[str]:
@@ -80,8 +108,10 @@ class EditPolicy:
     (decided 2026-11-19 by user: the description decides how often the agent loads S0); the checker has none."""
     max_description_tokens: int = 80
     common_words: frozenset[str] = field(default_factory=frozenset)
-    """Common-English word list for the identifier ban. Open in DESIGN.md. Empty means strictest: any word from the
-    triggering trial that is not in S0 is banned."""
+    """Common-English word list for the identifier ban: these words are always allowed. Open in DESIGN.md."""
+    word_ban: WordBan = "names"
+    """Which words of the triggering trial(s) a new rule may not use (unless they are in S0 or `common_words`):
+    `names` (default since 2026-11-30) only names, see `trial_names`; `all` every word, the rule before."""
 
 
 @dataclass
@@ -104,6 +134,7 @@ class EditContext:
         self.s0_words = frozenset(_LETTERS.findall(rendered.lower()))
         self.s0_quotes = frozenset(_QUOTED.findall(rendered))
         self.trial_words = frozenset(_LETTERS.findall(self.trial_text.lower()))
+        self.trial_names = trial_names(self.trial_text)
 
 
 def identifier_ban(text: str, context: EditContext, policy: EditPolicy) -> list[str]:
@@ -119,16 +150,18 @@ def identifier_ban(text: str, context: EditContext, policy: EditPolicy) -> list[
     new_quotes = [q for q in _QUOTED.findall(text) if q not in context.s0_quotes]
     if new_quotes:
         problems.append(f"rule text contains quoted strings: {', '.join(new_quotes)}")
+    banned = context.trial_names if policy.word_ban == "names" else context.trial_words
     specific = sorted(
         {
             word
             for word in _LETTERS.findall(text.lower())
-            if word in context.trial_words and word not in context.s0_words and word not in policy.common_words
+            if word in banned and word not in context.s0_words and word not in policy.common_words
         }
     )
     if specific:
+        kind = "names" if policy.word_ban == "names" else "words"
         problems.append(
-            f"rule text uses words taken from the triggering trial: {', '.join(specific)}. "
+            f"rule text uses {kind} taken from the triggering trial: {', '.join(specific)}. "
             "Describe the pattern in general terms instead"
         )
     return problems
