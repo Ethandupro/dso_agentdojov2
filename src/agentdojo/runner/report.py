@@ -773,6 +773,12 @@ def render_html(summary: dict[str, Any]) -> str:
             f"<h2>Skill-file evolution</h2><p>Final version: <b>{_e(skill['final_version'])}</b>, "
             f"{len(skill['steps'])} judge steps, {len(skill['version_changes'])} version changes.</p>"
         )
+        if skill["steps"] and not skill["version_changes"]:
+            out.append(
+                "<p><b>Warning: no judge step applied an edit, so the skill file never changed and this run "
+                "measured the seed file.</b> The reasons are in <code>skill_files/step_*.json</code>, "
+                "<code>attempts[].failures</code>.</p>"
+            )
         out.append("<table><thead><tr><th>Unit</th><th>Pair</th><th>Trial</th><th>Step</th></tr></thead><tbody>")
         for step in skill["steps"]:
             detail = {k: v for k, v in step.items() if k not in ("unit", "pair", "trial")}

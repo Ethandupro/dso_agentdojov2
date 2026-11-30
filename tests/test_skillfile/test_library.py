@@ -126,7 +126,7 @@ def test_create_and_retire_checks(library: SecurityLibrary, s0: SkillFile):
     assert any("'defend-'" in m for m in check(library, [create(name="fake-notice")], s0))
     assert any("2 to 4" in m for m in check(library, [create(rules=RULES[:1])], s0))
     assert any(
-        "words taken from the triggering trial: paris" in m
+        "names taken from the triggering trial: paris" in m
         for m in check(library, [create(covers="Paris notices.")], s0)
     )
     assert any("S0 cannot be retired" in m for m in check(library, [RetireSkill(skill="tool-output-safety")], s0))

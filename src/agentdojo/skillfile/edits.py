@@ -171,16 +171,32 @@ def _skill(item: dict[str, Any]) -> str:
     return value.strip()
 
 
+def _embedded_object(text: str) -> Any:
+    """The JSON object inside a reply that wraps it in prose or a fence (for example "Here is my answer: {...}"):
+    the text from the first `{` to the last `}`, if that parses. None otherwise."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+
+
 def parse_judge_reply(reply: str) -> JudgeReply:
     """Parse the judge's JSON reply. Raises `JudgeReplyError` with a message the judge can act on in its retry."""
     text = reply.strip()
     fenced = _FENCE.match(text)
     if fenced:
         text = fenced.group(1)
+    if not text:
+        raise JudgeReplyError("the reply is empty; reply with the JSON object only")
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise JudgeReplyError(f"the reply is not valid JSON: {e}") from e
+        data = _embedded_object(text)
+        if data is None:
+            raise JudgeReplyError(f"the reply is not valid JSON: {e}") from e
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("diagnosis"), list)
