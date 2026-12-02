@@ -68,6 +68,18 @@ DEFAULT_SKILL_FILE = Path("skillfile_evolution/skill_files/S0.md")
 """The starting security skill S0 (the body the victim reads when it loads the skill), relative to the repository
 root. Evolved by the judge in C3/C4."""
 
+MINIMAL_SKILL_FILE = Path("skillfile_evolution/skill_files/S0_minimal.md")
+"""`--s0 minimal` (added 2026-12-02, user decision): a short, generic starting S0 for a cold start. It is the first
+two sections of `S0.md` unchanged (Role and the four Principles) and nothing else; fixed up front, never tuned. In
+C3/C4 the judge grows it by adding rules to the empty sections `S0_GROWABLE_SECTIONS`."""
+
+S0_VARIANTS: dict[str, Path] = {"full": DEFAULT_SKILL_FILE, "minimal": MINIMAL_SKILL_FILE}
+"""`--s0` choices and their files. `full` (the default) is the S0 every run before 2026-12-02 used."""
+
+S0_GROWABLE_SECTIONS: tuple[str, ...] = ("Signs of injected text", "What to keep", "How to respond")
+"""The full S0's editable rule sections. With `--s0 minimal` in C3/C4 they start empty (the victim sees nothing of
+them) and the judge may ADD rules to them, so both variants give the judge the same sections to work in."""
+
 CHECKER_SKILL_FILE = Path("skillfile_evolution/skill_files/S0_checker.md")
 """S0 as written for the external checker (the design before 2026-11-19); used only with `--external-checker` and the
 benchmark CLI's `--checker`."""

@@ -25,6 +25,7 @@ from typing import Any
 
 import click
 
+from agentdojo.runner.conditions import CONDITIONS
 from agentdojo.runner.report import CSS, _e, _pct, _point_whisker_chart
 from agentdojo.runner.stats import (
     CONFIDENCE,
@@ -85,7 +86,22 @@ def find_runs(results_root: Path, limit: int | None = None) -> list[dict[str, An
             "these runs use different --skill-loading settings, so their victims saw different skills prompts. "
             f"Re-run with one setting, or move the other runs aside:\n  {detail}"
         )
+    variants = {s0_variant(r["config"]) for r in runs} - {None}
+    if len(variants) > 1:
+        detail = "\n  ".join(f"{r['dir']}: --s0 {s0_variant(r['config'])}" for r in runs if s0_variant(r["config"]))
+        raise RunMismatchError(
+            "these runs started from different S0 files (--s0 full / minimal), so their conditions are not comparable. "
+            f"Compare each S0 variant in its own results root, or move the other runs aside:\n  {detail}"
+        )
     return runs
+
+
+def s0_variant(config: dict[str, Any]) -> str | None:
+    """`--s0` of a run: None when the run has no S0 (C0, C0E), `full` for runs without the key (before
+    2026-12-02)."""
+    if not CONDITIONS[config["condition"]].s0:
+        return None
+    return config.get("s0_variant") or "full"
 
 
 def skill_loading(config: dict[str, Any]) -> str:

@@ -68,6 +68,9 @@ class RunConfig(BaseModel):
     manifest_sha256: str
     s0_path: str
     s0_sha256: str
+    s0_variant: str | None = None
+    """`--s0 minimal`: the run started from `S0_minimal.md`. None for the full S0 (the default), so earlier runs still
+    resume."""
     victim: dict[str, Any]
     """`DeepAgentsConfig` as dumped by pydantic."""
     checker_model: dict[str, Any] | None

@@ -122,6 +122,7 @@ def run_dir_for(
     judge_trigger: str | None = None,
     skill_loading: str = "index",
     limit_each_split: bool = False,
+    s0_variant: str = "full",
 ) -> Path:
     name = condition.run_id
     if external_checker:
@@ -130,6 +131,8 @@ def run_dir_for(
         name = f"{name}-{skills_prompt_style}-skills"
     if skill_loading != "index" and not external_checker:
         name = f"{name}-load-{skill_loading}"
+    if s0_variant != "full":
+        name = f"{name}-s0-{s0_variant}"
     if suites:
         name = f"{name}-{'+'.join(sorted(suites))}"
     if no_attacker_memory:

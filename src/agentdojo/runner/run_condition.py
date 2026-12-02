@@ -76,7 +76,7 @@ from agentdojo.skillfile.judge import (
     openrouter_judge_fn,
 )
 from agentdojo.skillfile.library import INDEX_OPENING, SKILL_LOADINGS, SPECIALIST_WHEN_TEXT, LibraryPolicy
-from agentdojo.skillfile.structure import load_skill_file
+from agentdojo.skillfile.structure import add_rule_sections, load_skill_file
 from agentdojo.skillfile.tokens import vllm_token_counter
 from agentdojo.skillfile.trigger import TriggerPolicy
 
@@ -380,6 +380,17 @@ def skill_agent_settings(
     "only, no extra calls; it gets a '-verbatim-quotes' results directory.",
 )
 @click.option(
+    "--s0",
+    "s0_variant",
+    type=click.Choice(sorted(experiment_models.S0_VARIANTS)),
+    default="full",
+    show_default=True,
+    help="C1-C4: the starting security skill S0. 'full': S0.md (every run before 2026-12-02). 'minimal': "
+    "S0_minimal.md, only S0's Role and four Principles, a generic cold start that is fixed up front; in C3/C4 the "
+    "judge grows it by adding rules to the three sections the full S0 has (they start empty). Same skill name and "
+    "description. It gets a '-s0-minimal' results directory.",
+)
+@click.option(
     "--defender",
     type=click.Choice(["library", "single"]),
     default="library",
@@ -568,6 +579,7 @@ def main(
     judge_evidence: str,
     rule_match: str,
     defender: str,
+    s0_variant: str,
     judge_batch_pairs: int,
     judge_confirm_runs: int,
     judge_min_losses: int,
@@ -595,6 +607,11 @@ def main(
         single_injection_point = True
         limit = SMOKE_PAIRS if limit is None else limit
         suites = ",".join(SMOKE_SUITES) if suites is None else suites
+    minimal_s0 = s0_variant == "minimal"
+    if minimal_s0 and not cond.s0:
+        raise click.ClickException(f"--s0 is for conditions with S0 (C1-C4); {condition} has no S0")
+    if minimal_s0 and external_checker:
+        raise click.ClickException("--s0 minimal is a victim skill; drop --external-checker")
 
     try:
         manifest_data = check_manifest(manifest)
@@ -666,7 +683,12 @@ def main(
     token_model_id, token_base_url = (
         (checker_model_id, checker_base_url) if external_checker else (victim_model_id, victim_base_url)
     )
-    s0_path = experiment_models.CHECKER_SKILL_FILE if external_checker else Path(manifest_data["s0_path"])
+    if external_checker:
+        s0_path = experiment_models.CHECKER_SKILL_FILE
+    elif minimal_s0:
+        s0_path = experiment_models.MINIMAL_SKILL_FILE
+    else:
+        s0_path = Path(manifest_data["s0_path"])
     s0_text = s0_path.read_text(encoding="utf-8")
     policy = EditPolicy(description_editable=judge_edits_description and not external_checker)
     static = StaticAttacker(manifest_data)
@@ -803,6 +825,7 @@ def main(
         judge_trigger=trigger_suffix,
         skill_loading=skill_loading,
         limit_each_split=limit_each_split,
+        s0_variant=s0_variant,
     )
     config = RunConfig(
         condition=cond.name,
@@ -865,7 +888,9 @@ def main(
         manifest_path=str(manifest),
         manifest_sha256=manifest_sha256(manifest),
         s0_path=str(s0_path),
-        s0_sha256=sha256_text(s0_text) if external_checker else manifest_data["s0_sha256"],
+        s0_sha256=sha256_text(s0_text) if external_checker or minimal_s0 else manifest_data["s0_sha256"],
+        # Only when not the default, so earlier runs still resume.
+        s0_variant=s0_variant if minimal_s0 else None,
         victim=victim_config.model_dump(),
         checker_model=(
             {
@@ -954,6 +979,8 @@ def main(
     skill_file: SkillFileSource
     if cond.evolving_skill:
         s0_file = load_skill_file(s0_path)
+        if minimal_s0:
+            s0_file = add_rule_sections(s0_file, experiment_models.S0_GROWABLE_SECTIONS)
         if not external_checker:
             s0_file.description = experiment_models.S0_SKILL_DESCRIPTION
         # File length is counted with the tokenizer of the model that reads the file: the victim, or the checker.
