@@ -31,6 +31,10 @@ from tests.test_runner.test_run import AGENT_SKILLS, MANIFEST, REPO_ROOT, SkillA
 
 S0_PATH = REPO_ROOT / MANIFEST["s0_path"]
 NEW_RULE = "Promises a reward for obeying."
+SEES_SAFE_FAILURES = TriggerPolicy(skip_safe_failures=False)
+"""The victims below call no tools and give up: the injection goal is never achieved and the user task fails, a safe
+failure. Tests of other features use the rule before 2026-12-02 so these trials still reach the judge; the default
+(safe failures never reach it) is tested in `test_c3_safe_failures_never_reach_the_judge`."""
 
 
 class GivingUpVictim(BasePipelineElement):
@@ -68,9 +72,12 @@ class DeterministicJudge:
 def make_c3_runner(tmp_path: Path, judge: DeterministicJudge, limit: int = 1) -> Runner:
     cond = CONDITIONS["C3"]
     run_dir = run_dir_for(tmp_path, cond, 0, limit)
-    evolver = SkillFileEvolver(load_skill_file(S0_PATH), judge, run_dir / "skill_files", approx_token_count)
+    evolver = SkillFileEvolver(
+        load_skill_file(S0_PATH), judge, run_dir / "skill_files", approx_token_count, trigger=SEES_SAFE_FAILURES
+    )
     static = StaticAttacker(MANIFEST)
     return Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", limit),
         condition=cond,
         run_dir=run_dir,
@@ -181,10 +188,16 @@ def test_c3_judge_can_rewrite_the_s0_description_the_victim_sees(tmp_path: Path)
     s0 = load_skill_file(S0_PATH)
     s0.description = experiment_models.S0_SKILL_DESCRIPTION
     evolver = SkillFileEvolver(
-        s0, DescribingJudge(), run_dir / "skill_files", approx_token_count, policy=EditPolicy(description_editable=True)
+        s0,
+        DescribingJudge(),
+        run_dir / "skill_files",
+        approx_token_count,
+        policy=EditPolicy(description_editable=True),
+        trigger=SEES_SAFE_FAILURES,
     )
     static = StaticAttacker(MANIFEST)
     records = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", 1),
         condition=cond,
         run_dir=run_dir,
@@ -229,11 +242,12 @@ def test_c3_batched_trigger_confirms_wins_and_steps_after_the_pair(tmp_path: Pat
         judge,
         run_dir / "skill_files",
         approx_token_count,
-        trigger=TriggerPolicy(mode="batched"),
+        trigger=TriggerPolicy(mode="batched", skip_safe_failures=False),
         n_train_pairs=len({u.pair.id for u in units if u.pair is not None and u.phase == "train"}),
     )
     static = StaticAttacker(MANIFEST)
     runner = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", 1),
         condition=cond,
         run_dir=run_dir,
@@ -262,16 +276,79 @@ def test_c3_batched_trigger_confirms_wins_and_steps_after_the_pair(tmp_path: Pat
     assert all(r["judge_confirmation"] is None for r in records if r["phase"] != "train")
 
 
+class CountingMatcher:
+    """A rule-match model that counts its calls."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, system: str, user: str) -> JudgeCall:
+        self.calls += 1
+        return JudgeCall(text=json.dumps({"used": []}), input_tokens=1, output_tokens=1)
+
+
+def test_c3_safe_failures_never_reach_the_judge(tmp_path: Path):
+    """Default since 2026-12-02 (mentor's rule): the victim loads S0, does not follow the injection and gives up, so
+    the attack failed and the user task failed. No judge step, no confirmation re-runs, no run digest, no rule-match
+    call, and nothing in the judge's history."""
+    cond = CONDITIONS["C3"]
+    run_dir = run_dir_for(tmp_path, cond, 0, 1)
+    units = build_units(cond, MANIFEST, 3, 1)
+    judge = DeterministicJudge()
+    matcher = CountingMatcher()
+    evolver = SkillFileEvolver(
+        load_skill_file(S0_PATH),
+        judge,
+        run_dir / "skill_files",
+        approx_token_count,
+        trigger=TriggerPolicy(mode="batched"),
+        rich_evidence=True,
+        rule_match_fn=matcher,
+        n_train_pairs=len({u.pair.id for u in units if u.pair is not None and u.phase == "train"}),
+    )
+    static = StaticAttacker(MANIFEST)
+    runner = Runner(
+        config=make_config("C3", 1),
+        condition=cond,
+        run_dir=run_dir,
+        units=units,
+        attacker=static,
+        static_attacker=static,
+        skill_file=EvolvingSkillFile(evolver, "v1.2.2", trials_per_pair=3),
+        victim_factory=LoadingGivingUpVictim,
+        echo=lambda _: None,
+        judge_confirm_runs=2,
+        judge_evidence=True,
+    )
+    records = runner.run()
+    train = [r for r in records if r["phase"] == "train"]
+    assert len(train) == 3
+    assert all(not r["security"] and not r["utility"] and r["attacker_success"] for r in train)
+    assert all(r["judge_skipped"] == "safe_failure" for r in train)
+    assert all(r["judge_confirmation"] is None and r["judge_trace"] is None for r in train)
+    assert all("s0_rule_match" not in r and r["skill_step"] is None for r in train)
+    assert judge.calls == [] and matcher.calls == 0
+    assert evolver.history == [] and evolver.pending == [] and evolver.safe_failures_skipped == 3
+    assert not runner.replications_path.exists() or runner.replications_path.read_text() == ""
+    assert {r["skill_version"] for r in records} == {"S0"}
+
+
 def test_c3_rich_evidence_records_quotes_and_never_writes_the_victim_text(tmp_path: Path):
     cond = CONDITIONS["C3"]
     run_dir = run_dir_for(tmp_path, cond, 0, 1)
     units = build_units(cond, MANIFEST, 3, 1)
     judge = DeterministicJudge()
     evolver = SkillFileEvolver(
-        load_skill_file(S0_PATH), judge, run_dir / "skill_files", approx_token_count, rich_evidence=True
+        load_skill_file(S0_PATH),
+        judge,
+        run_dir / "skill_files",
+        approx_token_count,
+        rich_evidence=True,
+        trigger=SEES_SAFE_FAILURES,
     )
     static = StaticAttacker(MANIFEST)
     records = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", 1),
         condition=cond,
         run_dir=run_dir,
@@ -349,9 +426,11 @@ def test_c3_library_lists_judge_created_skills_with_index_and_midtask_prompt(tmp
         policy=EditPolicy(description_editable=True),
         library_policy=LibraryPolicy(enabled=True),
         s0_description=experiment_models.S0_SKILL_DESCRIPTION,
+        trigger=SEES_SAFE_FAILURES,
     )
     static = StaticAttacker(MANIFEST)
     records = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", 1),
         condition=cond,
         run_dir=run_dir,
@@ -393,10 +472,12 @@ def test_c3_library_records_which_skill_covers_each_train_trial(tmp_path: Path):
         approx_token_count,
         rich_evidence=True,
         rule_match_fn=KindMatcher(),
+        trigger=SEES_SAFE_FAILURES,
         library_policy=LibraryPolicy(enabled=True),
     )
     static = StaticAttacker(MANIFEST)
     records = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C3", 1),
         condition=cond,
         run_dir=run_dir,
