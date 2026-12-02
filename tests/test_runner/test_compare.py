@@ -177,3 +177,16 @@ def test_position_bins_follow_run_order():
     assert [len(b) for b in bins] == [2, 3, 2, 3, 2, 3, 2, 3, 2, 3]
     assert bins[0] == ["p24", "p23"] and bins[-1][-1] == "p0"
     assert position_bins(rows[:3]) == [["p2"], ["p1"], ["p0"]]
+
+
+def test_refuses_mixed_s0_variants(tmp_path: Path):
+    write_run(tmp_path, "C0", fixed_attack_run(True))  # no S0: fits either variant
+    write_run(tmp_path, "C1", fixed_attack_run(True))  # before 2026-12-02: no key, i.e. "full"
+    write_run(tmp_path, "C3", evolving_run([True] * 3, False, True), s0_variant="minimal")
+    with pytest.raises(RunMismatchError, match="--s0"):
+        find_runs(tmp_path)
+    same = tmp_path / "same"
+    write_run(same, "C0", fixed_attack_run(True))
+    write_run(same, "C1", fixed_attack_run(True), s0_variant="minimal")
+    write_run(same, "C3", evolving_run([True] * 3, False, True), s0_variant="minimal")
+    assert len(find_runs(same)) == 3

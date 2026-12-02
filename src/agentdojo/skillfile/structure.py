@@ -16,6 +16,9 @@ judge's view (`render(with_ids=True)`).
 | How to respond          | editable rules                                        | R1-R5 |
 | When unsure             | frozen prose                                          | none  |
 
+The minimal S0 (`S0_minimal.md`, `--s0 minimal`) has only Role and Principles; in C3/C4 `add_rule_sections` adds the
+three editable sections empty, and empty sections are left out of what the victim reads.
+
 Rendering what `parse_markdown` produced reproduces the input byte for byte (tested on S0), so C1 and C2, which use
 S0 unchanged, are untouched by this module.
 """
@@ -42,6 +45,9 @@ SECTION_ID_PREFIXES: dict[str, str] = {
 victim's skill) has "How to respond"; the external checker's file `S0_checker.md` has "How much to remove"."""
 
 PRINCIPLES_SECTION = "Principles"
+
+EMPTY_SECTION_NOTE = "(no rules yet; ADD rules here)"
+"""Shown in the judge's view (`with_ids=True`) under an empty rule section; the victim's view leaves the section out."""
 
 _NUMBERED = re.compile(r"^(\d+)\. (.*)$")
 _DASH = re.compile(r"^- (.*)$")
@@ -71,7 +77,15 @@ class Section:
     closing: str = ""
     """Frozen text after the rules, separated from them by a blank line. Empty if none."""
 
+    @property
+    def is_empty(self) -> bool:
+        """A rule section with no rules and no frozen text, such as a section the minimal S0 leaves for the judge to
+        fill (`add_rule_sections`). The victim never sees it; the judge sees its heading."""
+        return self.kind == "rules" and not self.rules and not self.opening and not self.closing
+
     def render(self, with_ids: bool = False) -> str:
+        if self.is_empty:
+            return f"## {self.title}\n{EMPTY_SECTION_NOTE}"
         if self.kind == "prose":
             body = self.prose
         else:
@@ -101,7 +115,8 @@ class SkillFile:
 
     def render(self, with_ids: bool = False) -> str:
         """The Markdown the checker reads (`with_ids=False`), or the judge's view with `[ID]` tags."""
-        parts = [f"# {self.title}"] + [section.render(with_ids) for section in self.sections]
+        shown = [section for section in self.sections if with_ids or not section.is_empty]
+        parts = [f"# {self.title}"] + [section.render(with_ids) for section in shown]
         return "\n\n".join(parts) + "\n"
 
     def rule_sections(self) -> list[Section]:
@@ -237,6 +252,20 @@ def parse_markdown(markdown: str, id_prefixes: dict[str, str] | None = None) -> 
     if skill_file.render() != markdown:
         raise SkillFileFormatError("the structure does not render back to the input byte for byte")
     return skill_file
+
+
+def add_rule_sections(skill_file: SkillFile, titles: tuple[str, ...] | list[str]) -> SkillFile:
+    """A copy of `skill_file` with an empty rule section for each title it does not have yet, appended in order after
+    the existing sections. Used with the minimal S0 (`--s0 minimal`) so the judge can grow it in the same sections as
+    the full S0. Rendering for the victim leaves empty sections out, so the victim's text is unchanged."""
+    result = skill_file.copy()
+    for title in titles:
+        if result.section(title) is not None:
+            continue
+        prefix = SECTION_ID_PREFIXES[title]
+        result.sections.append(Section(title=title, kind="rules", id_prefix=prefix, bullet="dash"))
+        result.next_number.setdefault(prefix, 1)
+    return result
 
 
 def load_skill_file(path: Path) -> SkillFile:

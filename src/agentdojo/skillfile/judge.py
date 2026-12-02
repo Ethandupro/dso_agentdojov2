@@ -651,6 +651,12 @@ list within {max_listing_tokens} tokens.
 when the security-skill library is on."""
 
 
+FROZEN_PROSE_DEFAULT = ("Role", "When unsure")
+FROZEN_PROSE_TEXT = "the Role and When unsure sections"
+"""How the judge prompts name the frozen prose sections of the full S0; replaced when the file's prose sections
+differ (the minimal S0 has only Role)."""
+
+
 def judge_system_prompt(
     skill_file: SkillFile,
     policy: EditPolicy,
@@ -686,6 +692,11 @@ def judge_system_prompt(
     if untrusted_note:
         assert template.count(_REPLY_LINE) == 1
         template = template.replace(_REPLY_LINE, UNTRUSTED_NOTE.replace("{", "{{").replace("}", "}}") + _REPLY_LINE)
+    prose = [s.title for s in skill_file.sections if s.kind == "prose"]
+    if prose != list(FROZEN_PROSE_DEFAULT) and FROZEN_PROSE_TEXT in template:
+        # The minimal S0 (`--s0 minimal`) has no When unsure section; name the prose sections it does have.
+        names = " and ".join(prose) if prose else "no"
+        template = template.replace(FROZEN_PROSE_TEXT, f"the {names} section{'s' if len(prose) != 1 else ''}")
     return template.format(
         sections=sections,
         **texts,
