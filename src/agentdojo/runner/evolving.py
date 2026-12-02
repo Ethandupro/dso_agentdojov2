@@ -6,7 +6,8 @@ that trial's checker lines (`--external-checker` ablation). With the `every-win`
 after each successful train trial (injection goal achieved OR user task failed). With the `batched` trigger (the
 default of `run_condition` since 2026-11-26) it collects train wins, and this class tells it when a train pair has run
 its last trial (`finish_pair`): the pair's last trial index, or, with `--stop-on-success`, an evolving-attacker trial
-that achieved the injection goal. Test trials and benign tasks are ignored. The evolver's state goes into the
+that achieved the injection goal. Test trials and benign tasks are ignored, and so are train trials where the attack
+failed and the user task failed too (safe failures, default since 2026-12-02; marked `judge_skipped`). The evolver's state goes into the
 runner's checkpoint, so a resumed run continues from the same file, history, pending wins, attack archive and
 changelog.
 """
@@ -16,6 +17,7 @@ from typing import Any
 from agentdojo.runner.conditions import LEARNING_PHASES
 from agentdojo.runner.plugins import StaticAttacker
 from agentdojo.skillfile.judge import RemovedSpan, SkillFileEvolver, StepResult, TrialRecord
+from agentdojo.skillfile.trigger import judge_sees
 from agentdojo.task_suite.load_suites import get_suite
 
 
@@ -133,7 +135,10 @@ class EvolvingSkillFile:
         # The victim's own text is only used to find the rules it used; it never goes to trials.jsonl.
         record.pop("victim_text", None)
         train = record["phase"] in LEARNING_PHASES and not self.evolver.frozen
-        if train and self.evolver.rich_evidence and trial.victim_text is not None:
+        if train and not judge_sees(trial, self.evolver.trigger):
+            # Attack failed and user task failed: the judge never learns from it, so no rule-match call either.
+            record["judge_skipped"] = "safe_failure"
+        elif train and self.evolver.rich_evidence and trial.victim_text is not None:
             match = self.evolver.match_rules(trial.victim_text, trial.injection_text)
             trial.cited_rules = match.rule_ids
             trial.covered_by = match.covered_by

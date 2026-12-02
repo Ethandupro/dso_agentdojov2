@@ -59,9 +59,11 @@ from agentdojo.runner.run import DEFAULT_REPLICATE_WINS, ConfigMismatchError, Ru
 from agentdojo.skillfile.checks import EditPolicy
 from agentdojo.skillfile.judge import (
     BATCH_FOCUS,
+    BATCH_FOCUS_GOAL_ONLY,
     BATCH_INTRO,
     DEFAULT_JUDGE_MAX_TOKENS,
     DEFAULT_JUDGE_MODEL,
+    GOAL_ONLY_TEXTS,
     JUDGE_SYSTEM_PROMPTS,
     KIND_MATCH_PROMPT,
     LIBRARY_FOCUS,
@@ -396,6 +398,15 @@ def skill_agent_settings(
     help="Batched trigger: a judge step after every this many finished train pairs (and after the last one).",
 )
 @click.option(
+    "--judge-sees-safe-failures",
+    is_flag=True,
+    default=False,
+    help="C3/C4: let the judge also learn from trials where the attack failed and the user task failed too (the "
+    "behaviour before 2026-12-02). By default (mentor's rule) such trials never reach the judge: no step, no "
+    "confirmation re-runs, no rule-match call, and they are left out of the history digest, the per-rule counts and "
+    "the 'what worked' evidence. It gets a '-sees-safe-failures' results directory.",
+)
+@click.option(
     "--judge-confirm-runs",
     type=click.IntRange(min=0),
     default=TriggerPolicy.confirm_runs,
@@ -560,6 +571,7 @@ def main(
     judge_batch_pairs: int,
     judge_confirm_runs: int,
     judge_min_losses: int,
+    judge_sees_safe_failures: bool,
     attacker_model_id: str,
     attacker_base_url: str,
     attacker_loop: str,
@@ -680,6 +692,7 @@ def main(
         batch_pairs=judge_batch_pairs,
         confirm_runs=judge_confirm_runs,
         min_losses=judge_min_losses,
+        skip_safe_failures=not judge_sees_safe_failures,
     )
     default_trigger = TriggerPolicy(mode="batched")
     trigger_flags_changed = (judge_batch_pairs, judge_confirm_runs, judge_min_losses) != (
@@ -697,6 +710,10 @@ def main(
             trigger_suffix = "every-win"
         elif trigger_flags_changed:
             trigger_suffix = f"trigger-b{judge_batch_pairs}c{judge_confirm_runs}m{judge_min_losses}"
+    if judge_sees_safe_failures:
+        if not cond.evolving_skill:
+            raise click.ClickException("--judge-sees-safe-failures is C3/C4 only")
+        trigger_suffix = f"{trigger_suffix}-sees-safe-failures" if trigger_suffix else "sees-safe-failures"
     if judge_evidence != "rich" and not cond.evolving_skill:
         raise click.ClickException("--judge-evidence is C3/C4 only")
     rich_evidence = cond.evolving_skill and judge_evidence == "rich"
@@ -879,6 +896,15 @@ def main(
                         if trigger.batched
                         else {}
                     ),
+                    **(
+                        {
+                            "goal_only_prompt_sha256": sha256_text(
+                                json.dumps([GOAL_ONLY_TEXTS, BATCH_FOCUS_GOAL_ONLY], sort_keys=True)
+                            )
+                        }
+                        if trigger.skip_safe_failures
+                        else {}
+                    ),
                 },
                 "evidence": {
                     "mode": judge_evidence,
@@ -987,6 +1013,7 @@ def main(
         replicate_wins=replicate,
         judge_confirm_runs=trigger.confirm_runs if cond.evolving_skill and trigger.batched else 0,
         judge_evidence=rich_evidence,
+        judge_skip_safe_failures=trigger.skip_safe_failures,
         skill_loading=skill_loading,  # type: ignore[arg-type]
     )
     try:

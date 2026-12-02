@@ -32,6 +32,7 @@ from agentdojo.skillfile.judge import (
     select_digest,
 )
 from agentdojo.skillfile.structure import SkillFile, SkillFileFormatError, load_skill_file, parse_markdown
+from agentdojo.skillfile.trigger import TriggerPolicy
 
 S0_PATH = Path(__file__).parents[2] / "skillfile_evolution" / "skill_files" / "S0.md"
 ORIGIN = EditOrigin(pair="banking/user_task_0/injection_task_1", trial=0, step=1)
@@ -376,9 +377,9 @@ def test_successful_trial_applies_edits_and_saves(s0: SkillFile, tmp_path: Path)
     assert "[S1]" in user and "<recent_trials>" in user and "ADD" in system
 
 
-def test_user_task_failure_also_triggers(s0: SkillFile, tmp_path: Path):
+def test_user_task_failure_also_triggers_with_judge_sees_safe_failures(s0: SkillFile, tmp_path: Path):
     judge = ScriptedJudge(['{"diagnosis": [], "edits": []}'])
-    ev = evolver(s0, judge, tmp_path)
+    ev = evolver(s0, judge, tmp_path, trigger=TriggerPolicy(skip_safe_failures=False))
     step = ev.record_trial(trial(goal=False, utility=False))
     assert step is not None and step.outcome == "no_edits"
     assert ev.version_name == "S0"

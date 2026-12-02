@@ -78,7 +78,7 @@ def test_c4_library_runs_and_keeps_specialised_rules_from_the_attacker(tmp_path:
         run_dir / "skill_files",
         approx_token_count,
         policy=EditPolicy(description_editable=True),
-        trigger=TriggerPolicy(mode="batched", batch_pairs=1, confirm_runs=1, min_losses=2),
+        trigger=TriggerPolicy(mode="batched", batch_pairs=1, confirm_runs=1, min_losses=2, skip_safe_failures=False),
         rich_evidence=True,
         rule_match_fn=KindMatcher(),
         library_policy=LibraryPolicy(enabled=True),
@@ -87,6 +87,7 @@ def test_c4_library_runs_and_keeps_specialised_rules_from_the_attacker(tmp_path:
     )
     attacker, _, log = make_attacker(analyst=True)
     records = Runner(
+        judge_skip_safe_failures=False,  # the victims here give up: safe failures (see test below)
         config=make_config("C4", limit, trials_per_pair=trials, attacker={"name": "autodojo"}),
         condition=cond,
         run_dir=run_dir,

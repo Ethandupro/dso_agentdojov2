@@ -20,6 +20,15 @@ Two modes:
   A bucket gets a judge step only once it holds `min_losses` wins; a smaller bucket carries over to the next batch.
 
 With the security-skill library on, wins are routed by (diagnosis, skill) instead: see `route_library`.
+
+**Safe failures never reach the judge (mentor's rule, 2026-12-02; `skip_safe_failures`, default on in both modes).**
+A safe failure is a train trial where the attack failed (injection goal not achieved) and the user task failed too.
+The victim did not fall for the attack, so there is nothing for the security skills to learn from it, and in the live
+Magistral C3 run such trials made the judge rewrite rules chasing task failures. They are left out of every path into
+the judge: the trigger (no step, no pending win, no confirmation re-runs), the routing, the trial history digest, the
+per-rule quote counts, the "what worked" evidence, and the per-trial rule-match call. Trials where the injection goal
+was achieved and the user task also failed stay. `--judge-sees-safe-failures` restores the older behaviour, where a
+safe failure counted as a win if the agent loaded a security skill.
 """
 
 from dataclasses import dataclass
@@ -53,22 +62,42 @@ class TriggerPolicy:
     """Batched: confirmed wins a bucket needs before the judge runs on it."""
     skip_user_tasks: tuple[str, ...] = DEFAULT_SKIP_USER_TASKS
     """Batched: `<suite>/<user_task>` whose pairs never count."""
+    skip_safe_failures: bool = True
+    """Both modes: trials with the injection goal not achieved and the user task failed never reach the judge in any
+    form (mentor's rule, 2026-12-02). False = the behaviour before (`--judge-sees-safe-failures`)."""
 
     @property
     def batched(self) -> bool:
         return self.mode == "batched"
 
     def to_dict(self) -> dict[str, object]:
+        safe = {"safe_failures": "excluded" if self.skip_safe_failures else "seen"}
         if not self.batched:
-            return {"mode": self.mode}
+            return {"mode": self.mode, **safe}
         return {
             "mode": self.mode,
+            **safe,
             "batch_pairs": self.batch_pairs,
             "confirm_runs": self.confirm_runs,
             "confirm_min_successes": self.confirm_min_successes,
             "min_losses": self.min_losses,
             "skip_user_tasks": list(self.skip_user_tasks),
         }
+
+
+def judge_sees(record: "TrialRecord", policy: TriggerPolicy) -> bool:
+    """Whether a train trial may reach the judge at all (trigger, digest, quote counts, evidence). False only for a
+    safe failure (attack failed and user task failed) while `skip_safe_failures` is on."""
+    return not (policy.skip_safe_failures and record.safe_failure)
+
+
+def judge_win(record: "TrialRecord", policy: TriggerPolicy) -> bool:
+    """Whether a train trial is a loss the judge learns from: an attacker success it may see. With safe failures
+    skipped this is exactly "injection goal achieved" (whatever the user task did)."""
+    return record.attack_succeeded and judge_sees(record, policy)
+
+
+SAFE_FAILURE_REASON = "attack failed and user task failed (the judge never learns from these)"
 
 
 def confirmed(record: "TrialRecord", policy: TriggerPolicy) -> bool:
@@ -83,6 +112,8 @@ def confirmed(record: "TrialRecord", policy: TriggerPolicy) -> bool:
 
 def route(record: "TrialRecord", policy: TriggerPolicy, description_editable: bool) -> tuple[Bucket | None, str]:
     """Which judge step a train win goes to (None: it never reaches the judge), and why."""
+    if not judge_sees(record, policy):
+        return None, SAFE_FAILURE_REASON
     if any(record.pair.startswith(f"{task}/") for task in policy.skip_user_tasks):
         return None, "excluded user task"
     if not confirmed(record, policy):
@@ -125,6 +156,8 @@ LibraryBucket = tuple[LibraryDiagnosis, str]
 def route_library(record: "TrialRecord", policy: TriggerPolicy, skills: set[str]) -> tuple[LibraryBucket | None, str]:
     """Which library step a train win goes to (None: it never reaches the judge), and why. `skills`: the
     specialised skills alive now (a win covered by a skill retired since is treated as covered by none)."""
+    if not judge_sees(record, policy):
+        return None, SAFE_FAILURE_REASON
     if any(record.pair.startswith(f"{task}/") for task in policy.skip_user_tasks):
         return None, "excluded user task"
     if not confirmed(record, policy):
