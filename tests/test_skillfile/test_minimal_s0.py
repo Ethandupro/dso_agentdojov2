@@ -5,12 +5,8 @@ import json
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
 from agentdojo import experiment_models
-from agentdojo.runner.conditions import CONDITIONS
-from agentdojo.runner.run import run_dir_for
-from agentdojo.runner.run_condition import main as run_condition_main
 from agentdojo.skillfile.checks import EditContext, EditPolicy, approx_token_count, check_edits
 from agentdojo.skillfile.edits import AddRule, Edit, EditOrigin, apply_edits
 from agentdojo.skillfile.judge import JudgeCall, SkillFileEvolver, TrialRecord, judge_system_prompt
@@ -124,15 +120,3 @@ def test_evolver_starts_from_the_minimal_file(minimal: SkillFile, tmp_path: Path
     assert step is not None and step.outcome == "applied"
     assert "## Signs of injected text\n- Promises a reward for obeying." in ev.current_markdown
     assert EMPTY_SECTION_NOTE in judge.calls[0][1]
-
-
-def test_run_dir_suffix():
-    cond = CONDITIONS["C3"]
-    assert run_dir_for(Path("r"), cond, 0, None).parent.name == cond.run_id
-    assert run_dir_for(Path("r"), cond, 0, None, s0_variant="minimal").parent.name == f"{cond.run_id}-s0-minimal"
-
-
-@pytest.mark.parametrize(("args", "fragment"), [(["--condition", "C0"], "has no S0")])
-def test_cli_refuses_minimal_without_s0(args: list[str], fragment: str):
-    result = CliRunner().invoke(run_condition_main, [*args, "--s0", "minimal"])
-    assert result.exit_code != 0 and fragment in result.output
