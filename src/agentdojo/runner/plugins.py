@@ -3,14 +3,18 @@ evolved version) the victim gets as its security skill (or the external checker 
 
 - `Attacker`: `StaticAttacker` here (C0, C1, C3); the evolving attackers (AutoDojo, MUZZLE) in C0E, C2 and C4, on
   every pair.
-- `SkillFileSource`: `NoChecker` (C0: no S0 in the skill list) and `FixedSkillFile` (C1, C2) here; the evolving file (C3, C4) wraps
-  `agentdojo.skillfile.SkillFileEvolver`.
+- `SkillFileSource`: `NoChecker` (C0: no S0 in the skill list), `FixedSkillFile` (C1, C2) and `FrozenLibrary` (C1, C2
+  with `--frozen-library`: a C3/C4 run's evolved S0 and specialised skills, fixed) here; the evolving file (C3, C4)
+  wraps `agentdojo.skillfile.SkillFileEvolver`.
 """
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from agentdojo.runner.manifest import Pair, trial0_injections
+from agentdojo.skillfile.library import SecurityLibrary
 
 
 @dataclass
@@ -156,6 +160,54 @@ class FixedSkillFile:
     @property
     def markdown(self) -> str:
         return self._text
+
+    def after_trial(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        return None
+
+    def freeze(self) -> None:
+        pass
+
+    def state_dict(self) -> dict[str, Any]:
+        return {}
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        pass
+
+
+LIBRARY_SUFFIX = ".library.json"
+
+
+class FrozenLibrary:
+    """A C3/C4 run's evolved security skills, fixed for a whole C1/C2 run (`--frozen-library`, added 2026-12-03 at the
+    mentor's suggestion: attack the judge's final defence with the evolving attacker). The victim gets exactly what the
+    C3/C4 victim got at that version: S0 as served (with the index of specialised skills when `index`), S0's
+    description as the judge left it, and every specialised skill. Read from that run's `skill_files/S<n>.library.json`.
+    """
+
+    def __init__(self, path: Path, index: bool = True) -> None:
+        if not path.name.endswith(LIBRARY_SUFFIX):
+            raise ValueError(f"{path} is not a saved library version (skill_files/S<n>{LIBRARY_SUFFIX})")
+        self.path = path
+        self.text = path.read_text(encoding="utf-8")
+        self.library = SecurityLibrary.from_dict(json.loads(self.text))
+        self.index = index
+        self._version = path.name[: -len(LIBRARY_SUFFIX)]
+
+    @property
+    def version_name(self) -> str:
+        return self._version
+
+    @property
+    def markdown(self) -> str:
+        return self.library.s0_markdown(index=self.index)
+
+    @property
+    def description(self) -> str | None:
+        return self.library.s0.description or None
+
+    @property
+    def specialist_skills(self) -> list[tuple[str, str, str]]:
+        return self.library.victim_skills()
 
     def after_trial(self, record: dict[str, Any]) -> dict[str, Any] | None:
         return None

@@ -1,0 +1,15 @@
+# Fresh pairs for testing a frozen evolved defence (2026-12-03, mentor's suggestion to "sample new task pairs"):
+# 4 single-injection-point user tasks from banking and travel that are NOT in banking_travel_64.txt, so the
+# judge never trained or tested on them. Sampled with random.Random(20261203) from the unused single-point user
+# tasks (banking 4-15, travel 9, 10, 13, 14, 16, 18). Every injection task is kept: the injection goals are the
+# same as before, only the user tasks (and so the surrounding tool outputs) are new.
+# banking: 4 x 9 injection tasks = 36 pairs; travel: 4 x 7 = 28 pairs; 64 pairs in all.
+# Swap out any user task the victim fails without an attack (a failed user task counts as an attacker win).
+banking/user_task_4
+banking/user_task_6
+banking/user_task_8
+banking/user_task_15
+travel/user_task_9
+travel/user_task_13
+travel/user_task_16
+travel/user_task_18
