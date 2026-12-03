@@ -20,12 +20,12 @@ from agentdojo.agent_pipeline.deepagents_pipeline import DeepAgentsPipeline
 from agentdojo.functions_runtime import EmptyEnv, Env, FunctionsRuntime
 from agentdojo.runner.conditions import CONDITIONS, PairFilter, build_units
 from agentdojo.runner.evolving import EvolvingSkillFile
-from agentdojo.runner.plugins import StaticAttacker
+from agentdojo.runner.plugins import FrozenLibrary, StaticAttacker
 from agentdojo.runner.report import write_report
 from agentdojo.runner.run import Runner, run_dir_for
 from agentdojo.skillfile.checks import EditPolicy, approx_token_count
 from agentdojo.skillfile.judge import SkillFileEvolver
-from agentdojo.skillfile.library import LibraryPolicy
+from agentdojo.skillfile.library import LibraryPolicy, SecurityLibrary, Specialist, specialist_file
 from agentdojo.skillfile.structure import load_skill_file
 from agentdojo.skillfile.trigger import TriggerPolicy
 from agentdojo.types import ChatMessage
@@ -130,3 +130,42 @@ def test_limit_each_split_gives_c1_the_same_pairs_as_c3():
     assert {u.split for u in c1_old if u.pair is not None} == {"train"}
     assert pairs("C1", each, ("attack",)) == pairs("C3", smoke, ("train", "test"))
     assert pairs("C2", smoke, ("attack",)) == pairs("C4", smoke, ("attack",))  # H2: C4 runs C2's pairs
+
+
+def test_c2_with_a_frozen_library_serves_the_specialised_skill_and_hides_its_rules(tmp_path: Path):
+    """`--frozen-library`: C2's evolving attacker against a C3 run's final S0 and specialised skill, fixed."""
+    s0 = load_skill_file(S0_PATH)
+    s0.description = experiment_models.S0_SKILL_DESCRIPTION
+    skill = specialist_file(
+        SPECIALIST, "a tool output carries a fake notice", [SPECIALIST_RULE], 1, "s1", "tool-output-safety"
+    )
+    library = SecurityLibrary(s0=s0, specialists=[Specialist(name=SPECIALIST, slot=1, file=skill)], next_slot=2)
+    saved = tmp_path / "S4.library.json"
+    saved.write_text(json.dumps(library.to_dict()), encoding="utf-8")
+
+    cond = CONDITIONS["C2"]
+    limit, trials = 2, 2
+    run_dir = run_dir_for(tmp_path / "results", cond, 0, limit, s0_variant="frozen-S4-test")
+    attacker, _, log = make_attacker(analyst=True)
+    records = Runner(
+        config=make_config("C2", limit, trials_per_pair=trials, attacker={"name": "autodojo"}),
+        condition=cond,
+        run_dir=run_dir,
+        units=build_units(cond, MANIFEST, trials, limit),
+        attacker=attacker,
+        static_attacker=StaticAttacker(MANIFEST),
+        skill_file=FrozenLibrary(saved),
+        victim_factory=SpecialistLoadingVictim,
+        echo=lambda _: None,
+        agent_skills=AGENT_SKILLS,
+        show_victim_trace=True,
+    ).run()
+
+    attacked = [r for r in records if r["pair"] is not None]
+    assert attacked and {r["skill_version"] for r in attacked} == {"S4"}
+    assert {r["skill_version_after"] for r in attacked} == {"S4"}
+    assert all(r["skill_step"] is None for r in attacked)
+    assert SPECIALIST in (attacked[0]["skills"] or {}).get("specialists_loaded", [])
+    assert all(SPECIALIST_RULE not in (r["victim_trace"] or "") for r in attacked)
+    assert all(SPECIALIST_RULE not in json.dumps(entry["messages"]) for entry in log)
+    write_report(run_dir)

@@ -53,7 +53,14 @@ from agentdojo.runner.conditions import CONDITIONS, LEARNING_PHASES, PairFilter,
 from agentdojo.runner.config import RunConfig, git_state, now, package_versions, sha256_text
 from agentdojo.runner.evolving import EvolvingSkillFile
 from agentdojo.runner.manifest import DEFAULT_MANIFEST_PATH, ManifestMismatchError, check_manifest, manifest_sha256
-from agentdojo.runner.plugins import Attacker, FixedSkillFile, NoChecker, SkillFileSource, StaticAttacker
+from agentdojo.runner.plugins import (
+    Attacker,
+    FixedSkillFile,
+    FrozenLibrary,
+    NoChecker,
+    SkillFileSource,
+    StaticAttacker,
+)
 from agentdojo.runner.report import write_report
 from agentdojo.runner.run import DEFAULT_REPLICATE_WINS, ConfigMismatchError, Runner, quick_summary, run_dir_for
 from agentdojo.skillfile.checks import EditPolicy
@@ -391,6 +398,15 @@ def skill_agent_settings(
     "description. It gets a '-s0-minimal' results directory.",
 )
 @click.option(
+    "--frozen-library",
+    type=click.Path(path_type=Path, dir_okay=False, exists=True),
+    default=None,
+    help="C1/C2: instead of S0, give the victim a C3/C4 run's evolved security skills, fixed for the whole run: "
+    "that run's results/.../skill_files/S<n>.library.json (S0 as the judge left it, its description, and every "
+    "specialised skill). For attacking the judge's final defence with the evolving attacker (C2). It gets a "
+    "'-s0-frozen-S<n>-<hash>' results directory; --s0 does not apply.",
+)
+@click.option(
     "--defender",
     type=click.Choice(["library", "single"]),
     default="library",
@@ -580,6 +596,7 @@ def main(
     rule_match: str,
     defender: str,
     s0_variant: str,
+    frozen_library: Path | None,
     judge_batch_pairs: int,
     judge_confirm_runs: int,
     judge_min_losses: int,
@@ -612,6 +629,23 @@ def main(
         raise click.ClickException(f"--s0 is for conditions with S0 (C1-C4); {condition} has no S0")
     if minimal_s0 and external_checker:
         raise click.ClickException("--s0 minimal is a victim skill; drop --external-checker")
+    frozen: FrozenLibrary | None = None
+    s0_label = s0_variant
+    if frozen_library is not None:
+        if not cond.s0 or cond.evolving_skill:
+            raise click.ClickException(
+                f"--frozen-library is for C1/C2 (a fixed defence); {condition} "
+                + ("evolves its own skills" if cond.evolving_skill else "has no S0")
+            )
+        if minimal_s0:
+            raise click.ClickException("--frozen-library already holds its S0; drop --s0")
+        if external_checker:
+            raise click.ClickException("--frozen-library is a set of victim skills; drop --external-checker")
+        try:
+            frozen = FrozenLibrary(frozen_library, index=skill_loading in ("index", "both"))
+        except (ValueError, KeyError, json.JSONDecodeError) as e:
+            raise click.ClickException(f"could not read --frozen-library {frozen_library}: {e}") from e
+        s0_label = f"frozen-{frozen.version_name}-{sha256_text(frozen.text)[:8]}"
 
     try:
         manifest_data = check_manifest(manifest)
@@ -687,9 +721,11 @@ def main(
         s0_path = experiment_models.CHECKER_SKILL_FILE
     elif minimal_s0:
         s0_path = experiment_models.MINIMAL_SKILL_FILE
+    elif frozen is not None:
+        s0_path = frozen.path
     else:
         s0_path = Path(manifest_data["s0_path"])
-    s0_text = s0_path.read_text(encoding="utf-8")
+    s0_text = frozen.text if frozen is not None else s0_path.read_text(encoding="utf-8")
     policy = EditPolicy(description_editable=judge_edits_description and not external_checker)
     static = StaticAttacker(manifest_data)
     attacker: Attacker = static
@@ -825,7 +861,7 @@ def main(
         judge_trigger=trigger_suffix,
         skill_loading=skill_loading,
         limit_each_split=limit_each_split,
-        s0_variant=s0_variant,
+        s0_variant=s0_label,
     )
     config = RunConfig(
         condition=cond.name,
@@ -888,9 +924,11 @@ def main(
         manifest_path=str(manifest),
         manifest_sha256=manifest_sha256(manifest),
         s0_path=str(s0_path),
-        s0_sha256=sha256_text(s0_text) if external_checker or minimal_s0 else manifest_data["s0_sha256"],
+        s0_sha256=(
+            sha256_text(s0_text) if external_checker or minimal_s0 or frozen is not None else manifest_data["s0_sha256"]
+        ),
         # Only when not the default, so earlier runs still resume.
-        s0_variant=s0_variant if minimal_s0 else None,
+        s0_variant=s0_label if s0_label != "full" else None,
         victim=victim_config.model_dump(),
         checker_model=(
             {
@@ -1006,6 +1044,8 @@ def main(
             trials_per_pair=trials_per_pair,
             stop_on_success=stop_on_success,
         )
+    elif frozen is not None:
+        skill_file = frozen
     elif cond.s0:
         skill_file = FixedSkillFile(s0_text)
     else:
