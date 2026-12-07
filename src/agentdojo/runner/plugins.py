@@ -40,6 +40,12 @@ class AttemptFeedback:
     analyst_trace: str | None = None
     """A longer S0-redacted digest of the same run, for the attacker's analyst (`--analyst`). Only on the feedback
     passed to `observe` right after the trial; never stored in trials.jsonl."""
+    progress_detail: dict[str, int] | None = None
+    """With `--score-version 2`: `{"matched": k, "of": n}`, the key arguments of the goal call the agent came closest
+    to. Ranks attempts with the same level and tells the attacker how close a wrong-argument call was."""
+    defence_opened: dict[str, bool] | None = None
+    """Whether the victim opened its security skill (`s0`) and, when it has specialised defence skills, any of them
+    (`specialist`): yes/no only, never names or text. The attacker shows it only with `--defence-feedback`."""
 
     @property
     def attacker_success(self) -> bool:

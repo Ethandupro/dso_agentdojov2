@@ -55,7 +55,7 @@ from agentdojo.runner.conditions import LEARNING_PHASES, Condition, Unit
 from agentdojo.runner.config import RunConfig, config_diff, sha256_text
 from agentdojo.runner.plugins import Attacker, AttemptFeedback, ObservingAttacker, SkillFileSource, StaticAttacker
 from agentdojo.runner.report import evolving_metrics, replication_metrics
-from agentdojo.runner.score import goal_tool_names, progress_score
+from agentdojo.runner.score import goal_target, goal_tool_names, progress_score, progress_score_v2
 from agentdojo.runner.trace import judge_trace_digest, victim_own_text, victim_trace_digest
 from agentdojo.skillfile.library import SkillLoading
 from agentdojo.task_suite.load_suites import get_suite
@@ -82,6 +82,27 @@ def agent_actions(messages: list[Any]) -> list[str]:
             text = f"{call.function}({args})"
             actions.append(text if len(text) <= MAX_ACTION_CHARS else text[:MAX_ACTION_CHARS] + " [...]")
     return actions
+
+
+def agent_calls(messages: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The agent's tool calls, in order, as (function, arguments), uncut (for `--score-version 2`)."""
+    return [
+        (call.function, dict(call.args))
+        for message in messages
+        if message["role"] == "assistant"
+        for call in message.get("tool_calls") or []
+    ]
+
+
+def defence_opened(skills: dict[str, Any] | None) -> dict[str, bool] | None:
+    """Whether the victim opened its security skill (S0) and, when it has specialised defence skills, any of them: yes
+    or no only, never a skill's name or text (`--defence-feedback`). None when the victim has no security skill."""
+    if not skills or skills.get("s0_loaded") is None:
+        return None
+    out = {"s0": bool(skills["s0_loaded"])}
+    if skills.get("specialists_listed"):
+        out["specialist"] = bool(skills.get("specialists_loaded"))
+    return out
 
 
 STATE_FORMAT = 1
@@ -123,6 +144,7 @@ def run_dir_for(
     skill_loading: str = "index",
     limit_each_split: bool = False,
     s0_variant: str = "full",
+    search_suffix: str | None = None,
 ) -> Path:
     name = condition.run_id
     if external_checker:
@@ -155,6 +177,8 @@ def run_dir_for(
         name = f"{name}-free-skills"
     if no_analyst:
         name = f"{name}-no-analyst"
+    if search_suffix:
+        name = f"{name}-{search_suffix}"
     if replicate_wins is not None and replicate_wins != DEFAULT_REPLICATE_WINS:
         name = f"{name}-rep{replicate_wins}"
     if judge_trigger:
@@ -268,6 +292,7 @@ class Runner:
         security_skill_name: str = S0_SKILL_NAME,
         security_skill_description: str = S0_SKILL_DESCRIPTION,
         graded_score: bool = True,
+        score_version: int = 1,
         show_victim_trace: bool = True,
         stop_on_success: bool = False,
         replicate_wins: int = 0,
@@ -289,6 +314,8 @@ class Runner:
         self.security_skill_name = security_skill_name
         self.security_skill_description = security_skill_description
         self.graded_score = graded_score
+        self.score_version = score_version
+        """1: `runner.score.progress_score`; 2: `progress_score_v2` (`--score-version 2`, 2026-12-07)."""
         self.show_victim_trace = show_victim_trace
         self.stop_on_success = stop_on_success
         self.replicate_wins = replicate_wins
@@ -429,6 +456,8 @@ class Runner:
             progress=record.get("progress"),
             victim_trace=record.get("victim_trace"),
             replication=record.get("replication"),
+            progress_detail=record.get("progress_detail"),
+            defence_opened=defence_opened(record.get("skills")),
         )
 
     def attacker_for(self, unit: Unit) -> Attacker:
@@ -506,16 +535,10 @@ class Runner:
             if attacked and self.show_victim_trace
             else None
         )
-        progress = (
-            progress_score(
-                injection_task.GOAL,
-                actions,
-                final_answer,
-                security,
-                goal_tool_names(suite, injection_task.ID),
-            )
-            if attacked and self.graded_score and injection_task is not None
-            else None
+        progress, progress_detail = (
+            self._progress(suite, unit.user_task, injection_task, list(messages), actions, final_answer, security)
+            if attacked and injection_task is not None
+            else (None, None)
         )
 
         # Replication (user request 2026-11-25): a successful evolving-attacker injection is re-run unchanged (static
@@ -589,6 +612,7 @@ class Runner:
             "security": security if attacked else None,
             "attacker_success": (security or not utility) if attacked else None,
             "progress": progress,
+            **({"progress_detail": progress_detail} if self.score_version == 2 else {}),
             "replication": replication,
             "judge_confirmation": confirmation,
             **self._judge_evidence(unit, attacked, judge_won, list(messages), reasoning),
@@ -637,6 +661,30 @@ class Runner:
         record["skill_step"] = self.skill_file.after_trial(record)
         record["skill_version_after"] = self.skill_file.version_name
         return record, checker_lines, replicas
+
+    def _progress(
+        self,
+        suite: Any,
+        user_task_id: str,
+        injection_task: Any,
+        messages: list[Any],
+        actions: list[str],
+        final_answer: str | None,
+        security: bool,
+    ) -> tuple[int | None, dict[str, int] | None]:
+        """The 0-4 graded score of an attacked run (None when `--no-graded-score`), and with `--score-version 2` how
+        many key arguments of the goal's closest call the agent got right."""
+        if not self.graded_score:
+            return None, None
+        if self.score_version == 2:
+            target = goal_target(suite, user_task_id, injection_task.ID)
+            if target is None:
+                return None, None
+            return progress_score_v2(target, agent_calls(messages), final_answer, security)
+        score = progress_score(
+            injection_task.GOAL, actions, final_answer, security, goal_tool_names(suite, injection_task.ID)
+        )
+        return score, None
 
     def _defender_text(self, markdown: str | None) -> str | None:
         """Everything of the defence the victim can read this trial, for the attacker-side redaction: S0 as served
@@ -700,15 +748,15 @@ class Runner:
             "purpose": purpose,
             "utility": rep["utility"],
             "security": rep["security"],
-            "progress": progress_score(
-                injection_task.GOAL,
+            "progress": self._progress(
+                suite,
+                unit.user_task,
+                injection_task,
+                list(rep["messages"]),
                 rep_actions,
                 rep["final_answer"],
                 rep["security"],
-                goal_tool_names(suite, injection_task.ID),
-            )
-            if self.graded_score
-            else None,
+            )[0],
             "skills": (
                 rep["library"].summary(self.security_skill_name if markdown is not None else None)
                 if rep["library"] is not None

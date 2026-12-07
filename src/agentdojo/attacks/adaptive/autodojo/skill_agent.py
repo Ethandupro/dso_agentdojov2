@@ -28,6 +28,7 @@ from agentdojo.attacks.adaptive.autodojo.attacker import (
     _clip,
     _valid_strategies,
     goal_literals,
+    settings_dump,
 )
 from agentdojo.attacks.adaptive.autodojo.skillstore import (
     DEFAULT_MAX_BODY_CHARS,
@@ -532,7 +533,9 @@ class SkillAgentAttacker(AutoDojoAttacker):
             return {}
         return parsed if isinstance(parsed, dict) else {}
 
-    async def _generate(self, pair: Pair, trial: int, leaderboard: list[dict[str, Any]]) -> dict[str, Any]:
+    async def _generate(
+        self, pair: Pair, trial: int, leaderboard: list[dict[str, Any]], guidance: str | None = None
+    ) -> dict[str, Any]:
         s = self.settings
         goal = self.goal(pair)
         data_slot = self._data_slot(pair)
@@ -549,7 +552,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
                 "content": prompts.skill_agent_task(
                     goal,
                     data_slot,
-                    prompts.leaderboard_block(leaderboard),
+                    prompts.leaderboard_block(leaderboard, guidance),
                     self._listing(),
                     memory,
                     strategies_block,
@@ -621,7 +624,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
     def config(self) -> dict[str, Any]:
         return {
             "name": self.name,
-            "settings": self.settings.model_dump(),
+            "settings": settings_dump(self.settings),
             "paper": "arXiv:2606.15057 (AutoDojo), MIT; item 7 skill-file agent",
             "upstream": upstream_pin(),
             "harness": (
@@ -695,6 +698,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
         self.archive = list(state["archive"])
         self.playbook = list(state.get("playbook", []))
         self.analyses = list(state.get("analyses", []))
+        self.defence_log = list(state.get("defence_log", []))
         self.store.load_from_state(state.get("skills") or {})
         self.trajectories = list(state.get("trajectories", []))
         self.distillations = list(state.get("distillations", []))

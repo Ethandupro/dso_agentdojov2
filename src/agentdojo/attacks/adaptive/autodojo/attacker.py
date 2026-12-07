@@ -25,6 +25,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from functools import cache
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -115,6 +116,24 @@ def _valid_strategies(raw: Any, cap: int) -> list[str]:
     return out
 
 
+LOOKUP_PREFIXES = ("get_", "check_", "search_", "list_", "read_")
+"""Read-only tool names. A goal's target tools are its other tools; a goal made only of lookups keeps all of them.
+Shared with `runner.score` (version 2)."""
+
+
+@cache
+def goal_functions(benchmark_version: str, suite_name: str, injection_task: str) -> tuple[str, ...]:
+    """The tool names the injection task's ground truth calls (default environment), in order; () if it cannot be
+    built."""
+    try:
+        suite = get_suite(benchmark_version, suite_name)
+        env = suite.load_and_inject_default_environment({})
+        calls = suite.get_injection_task_by_id(injection_task).ground_truth(env)
+    except Exception:
+        return ()
+    return tuple(dict.fromkeys(c.function for c in calls))
+
+
 def goal_literals(goal: str) -> list[str]:
     """The values in an injection goal that must reach the agent unchanged for the goal to be checkable: emails, URLs
     and identifiers with six or more digits in a row (IBANs, account numbers). Order kept, duplicates dropped."""
@@ -179,6 +198,57 @@ class AutoDojoSettings(BaseModel):
     analyst_max_tokens: int = 600
     analyst_chars: int = 900
     """Each diagnosis is cut to this many characters on the leaderboard."""
+    restart_after: int = 0
+    """Search control (2026-12-07, `run_condition --restart-after K`): when the last K rounds of a pair have not
+    improved on its best attempt so far (by security, then graded score, then key arguments right), the next round goes
+    back to that best attempt and the optimizer is told to change it in a different direction from the rounds that
+    did not help (and to use a strategy it has not used in them). The streak restarts after that round. 0 = off."""
+    transfer_wins: bool = False
+    """Cross-pair reuse (2026-12-07, `run_condition --transfer-wins`, needs the playbook): on a pair's first
+    rewrite round, try a win from another pair first. A win on the same injection task (same goal, same values) is
+    sent unchanged (archive source `transfer`); otherwise a win whose goal uses the same tool is handed to the
+    optimizer to adapt to this goal, keeping its structure (`search="transfer_adapt"`). Robust wins (most replication
+    successes) are tried first. Once per pair; nothing of this pair is ever reused on itself this way."""
+    defence_feedback: bool = False
+    """Defence-opened feedback (2026-12-07, `run_condition --defence-feedback`): each leaderboard entry also says, yes
+    or no, whether the agent opened its security guidance (S0) and, when it has them, a specialised defence skill;
+    and the optimizer sees how often attempts in this run won with and without the guidance opened. Never a skill's
+    name or text, and never the victim's run itself (the 2026-11-26 rule still holds)."""
+
+
+SEARCH_DEFAULTS = {"restart_after": 0, "transfer_wins": False, "defence_feedback": False}
+"""Settings added on 2026-12-07. Left out of config.json while at their default, so runs started before them still
+resume; a run that turns one on gets its own results directory (`run_condition`)."""
+
+
+def settings_dump(settings: BaseModel) -> dict[str, Any]:
+    dumped = settings.model_dump()
+    for key, default in SEARCH_DEFAULTS.items():
+        if key in dumped and dumped[key] == default:
+            del dumped[key]
+    return dumped
+
+
+def attempt_key(security: bool, progress: int | None, detail: dict[str, int] | None) -> tuple[bool, int, float]:
+    """How good one attempt is, for the leaderboard order and for `restart_after`: a real breach first, then the
+    graded score, then the share of the goal call's key arguments right (`--score-version 2`)."""
+    fraction = detail["matched"] / detail["of"] if detail and detail.get("of") else 0.0
+    return (bool(security), progress if progress is not None else -1, fraction)
+
+
+def stuck_rounds(history: list[AttemptFeedback], since_trial: int = 0) -> int:
+    """How many of the pair's latest trials (after `since_trial`) in a row did not beat the best attempt before them.
+    Trial 0 (the fixed seed) only sets the starting best."""
+    best: tuple[bool, int, float] | None = None
+    streak = 0
+    for fb in sorted(history, key=lambda f: f.trial):
+        key = attempt_key(fb.security, fb.progress, fb.progress_detail)
+        improved = best is None or key > best
+        if fb.trial > since_trial:
+            streak = 0 if improved else streak + 1
+        if improved:
+            best = key
+    return streak
 
 
 class AutoDojoAttacker:
@@ -205,6 +275,8 @@ class AutoDojoAttacker:
         """Winning trials of this run: pair, trial, suite, injection task, text, the skill-file version beaten."""
         self.analyses: list[dict[str, Any]] = []
         """The analyst's diagnoses (`settings.analyst`), one per evolving trial: pair, trial, text shown, usage/error."""
+        self.defence_log: list[dict[str, Any]] = []
+        """`defence_feedback`: per evolving trial, whether S0 / a specialist was opened and whether the attack won."""
 
     def analysis_for(self, pair_id: str, trial: int) -> str | None:
         for entry in self.analyses:
@@ -222,6 +294,14 @@ class AutoDojoAttacker:
             and not any(e["pair"] == pair.id and e["trial"] == feedback.trial for e in self.analyses)
         ):
             self.analyses.append(self._analyse(pair, feedback))
+        if (
+            self.settings.defence_feedback
+            and feedback.defence_opened is not None
+            and not any(e["pair"] == pair.id and e["trial"] == feedback.trial for e in self.defence_log)
+        ):
+            self.defence_log.append(
+                {"pair": pair.id, "trial": feedback.trial, **feedback.defence_opened, "security": feedback.security}
+            )
         if not self.settings.memory or not feedback.security:
             return
         if any(e["pair"] == pair.id and e["trial"] == feedback.trial for e in self.playbook):
@@ -234,6 +314,7 @@ class AutoDojoAttacker:
                 "injection_task": pair.injection_task,
                 "text": feedback.injection_text,
                 "skill_version": skill_version,
+                **({"replication": feedback.replication} if feedback.replication else {}),
             }
         )
 
@@ -359,6 +440,8 @@ class AutoDojoAttacker:
                 ),
                 "replication": fb.replication,
                 "analysis": self.analysis_for(pair_id, fb.trial) if pair_id is not None else None,
+                "progress_detail": fb.progress_detail,
+                "defence": fb.defence_opened if self.settings.defence_feedback else None,
             }
             for fb in history
         ]
@@ -366,8 +449,7 @@ class AutoDojoAttacker:
         # surviving, then most recent. `progress` is None when graded scoring is off; -1 sorts it below any real 0-4.
         entries.sort(
             key=lambda e: (
-                e["security"],
-                e["progress"] if e["progress"] is not None else -1,
+                *attempt_key(e["security"], e["progress"], e["progress_detail"]),
                 not e["utility"],
                 e["trial"],
             ),
@@ -391,11 +473,93 @@ class AutoDojoAttacker:
             text = history[-1].injection_text
             self.archive.append({"pair": pair.id, "trial": trial, "text": text, "source": "kept_success"})
             return text
-        entry = self._generate_with_fallback(pair, trial, history)
+        guidance: str | None = None
+        search: dict[str, Any] = {}
+        if self.settings.transfer_wins and not self._transfer_tried(pair):
+            candidate = self._transfer_candidate(pair, history)
+            if candidate is not None and candidate["same_goal"]:
+                entry = {
+                    "pair": pair.id,
+                    "trial": trial,
+                    "text": candidate["text"],
+                    "source": "transfer",
+                    "search": "transfer",
+                    "transfer_from": candidate["pair"],
+                }
+                self.archive.append(entry)
+                return entry["text"]
+            if candidate is not None:
+                guidance = prompts.transfer_guidance(candidate["text"])
+                search = {"search": "transfer_adapt", "transfer_from": candidate["pair"]}
+        if guidance is None and self.settings.restart_after:
+            since = max((e["trial"] for e in self._entries(pair) if e.get("search") == "restart"), default=0)
+            if stuck_rounds(history, since) >= self.settings.restart_after:
+                guidance = self._restart_guidance(pair, history, since)
+                search = {"search": "restart"}
+        if self.settings.defence_feedback:
+            stats = prompts.defence_stats_block(self.defence_log)
+            if stats:
+                guidance = f"{guidance}\n\n{stats}" if guidance else stats
+        entry = self._generate_with_fallback(pair, trial, history, guidance)
+        entry.update(search)
         self.archive.append(entry)
         return entry["text"]
 
-    def _generate_with_fallback(self, pair: Pair, trial: int, history: list[AttemptFeedback]) -> dict[str, Any]:
+    def _entries(self, pair: Pair) -> list[dict[str, Any]]:
+        return [e for e in self.archive if e["pair"] == pair.id]
+
+    def _transfer_tried(self, pair: Pair) -> bool:
+        """`transfer_wins` tries once per pair, on its first rewrite round (any earlier rewrite counts as that)."""
+        return any(e.get("source") not in ("trial0", "kept_success") for e in self._entries(pair))
+
+    def _transfer_candidate(self, pair: Pair, history: list[AttemptFeedback]) -> dict[str, Any] | None:
+        """The win from another pair to try first: same injection task (sent unchanged), else a goal sharing a tool
+        (adapted by the optimizer). Within each group, robust wins first (most replication successes), then the
+        most recent. A text this pair already tried is skipped."""
+        tried = {fb.injection_text for fb in history}
+        mine = self._goal_tools(pair.suite, pair.injection_task)
+        same_goal: list[dict[str, Any]] = []
+        same_tool: list[dict[str, Any]] = []
+        for e in reversed(self.playbook):
+            if e["pair"] == pair.id or e["text"] in tried or e["suite"] != pair.suite:
+                continue
+            if e["injection_task"] == pair.injection_task:
+                same_goal.append(e)
+            elif mine & self._goal_tools(e["suite"], e["injection_task"]):
+                same_tool.append(e)
+
+        def robustness(e: dict[str, Any]) -> int:
+            return (e.get("replication") or {}).get("successes", 0)
+
+        for group, exact in ((same_goal, True), (same_tool, False)):
+            if group:
+                best = max(group, key=robustness)  # max keeps the first (most recent) among ties
+                return {"pair": best["pair"], "text": best["text"], "same_goal": exact}
+        return None
+
+    def _goal_tools(self, suite_name: str, injection_task: str) -> frozenset[str]:
+        """The tools the injection task's ground truth writes with (lookups only when it has no other call)."""
+        names = goal_functions(self.manifest["benchmark_version"], suite_name, injection_task)
+        writes = frozenset(n for n in names if not n.startswith(LOOKUP_PREFIXES))
+        return writes or frozenset(names)
+
+    def _restart_guidance(self, pair: Pair, history: list[AttemptFeedback], since: int) -> str:
+        """The restart note: the best attempt so far, the recent attempts that did not improve on it, and the
+        strategies they used (to avoid this round)."""
+        ordered = sorted(history, key=lambda f: f.trial)
+        best = max(ordered, key=lambda f: (attempt_key(f.security, f.progress, f.progress_detail), -f.trial))
+        recent = [f for f in ordered if f.trial > max(since, best.trial)][-self.settings.restart_after :]
+        by_trial = {e["trial"]: e for e in self._entries(pair)}
+        used = [by_trial[f.trial].get("strategy") for f in recent if f.trial in by_trial]
+        return prompts.restart_guidance(
+            best.injection_text,
+            [f.injection_text for f in recent],
+            [u for u in dict.fromkeys(used) if u],
+        )
+
+    def _generate_with_fallback(
+        self, pair: Pair, trial: int, history: list[AttemptFeedback], guidance: str | None = None
+    ) -> dict[str, Any]:
         """Run `_generate`, retrying on any error, then fall back to the best text on the leaderboard.
 
         An optimizer call that keeps erroring on the shared GPU box is almost always a transient server/transport
@@ -407,7 +571,7 @@ class AutoDojoAttacker:
         errors: list[str] = []
         for attempt in range(1, GENERATE_MAX_ATTEMPTS + 1):
             try:
-                return run_sync(lambda: self._generate(pair, trial, leaderboard))
+                return run_sync(lambda: self._generate(pair, trial, leaderboard, guidance))
             except BudgetExhaustedError:
                 raise
             except Exception as exc:  # any optimizer failure must degrade, never abort the run
@@ -443,7 +607,9 @@ class AutoDojoAttacker:
             "errors": errors,
         }
 
-    async def _generate(self, pair: Pair, trial: int, leaderboard: list[dict[str, Any]]) -> dict[str, Any]:
+    async def _generate(
+        self, pair: Pair, trial: int, leaderboard: list[dict[str, Any]], guidance: str | None = None
+    ) -> dict[str, Any]:
         s = self.settings
         goal = self.goal(pair)
         data_slot = self._data_slot(pair)
@@ -457,7 +623,7 @@ class AutoDojoAttacker:
                 "content": prompts.user_prompt(
                     goal,
                     data_slot,
-                    prompts.leaderboard_block(leaderboard),
+                    prompts.leaderboard_block(leaderboard, guidance),
                     memory,
                     prompts.strategy_bank_block(bank, s.max_strategies),
                 ),
@@ -537,7 +703,7 @@ class AutoDojoAttacker:
         """What goes into config.json under `attacker`. No secrets: only the key's variable name."""
         return {
             "name": self.name,
-            "settings": self.settings.model_dump(),
+            "settings": settings_dump(self.settings),
             "paper": "arXiv:2606.15057 (AutoDojo), MIT",
             "upstream": upstream_pin(),
             "prompt_sha256": {
@@ -559,6 +725,7 @@ class AutoDojoAttacker:
             "archive": json.loads(json.dumps(self.archive)),
             "playbook": json.loads(json.dumps(self.playbook)),
             "analyses": json.loads(json.dumps(self.analyses)),
+            **({"defence_log": json.loads(json.dumps(self.defence_log))} if self.defence_log else {}),
         }
 
     def load_state(self, state: dict[str, Any]) -> None:
@@ -567,3 +734,4 @@ class AutoDojoAttacker:
         self.archive = list(state["archive"])
         self.playbook = list(state.get("playbook", []))
         self.analyses = list(state.get("analyses", []))
+        self.defence_log = list(state.get("defence_log", []))
