@@ -25,7 +25,7 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -212,6 +212,37 @@ def attacker_model_config(model_id: str, base_url: str, seed: int) -> AttackerMo
     )
 
 
+@dataclass(frozen=True)
+class SearchOptions:
+    """The 2026-12-07 search options of the AutoDojo/skill-agent attacker (all off by default; identical in C2 and
+    C4 when the same flags are passed)."""
+
+    restart_after: int = 0
+    transfer_wins: bool = False
+    defence_feedback: bool = False
+
+    def settings(self) -> dict[str, Any]:
+        return {
+            "restart_after": self.restart_after,
+            "transfer_wins": self.transfer_wins,
+            "defence_feedback": self.defence_feedback,
+        }
+
+
+def search_suffix(score_version: int, options: SearchOptions) -> str | None:
+    """The results-directory tag of the 2026-12-07 options, e.g. `score2-restart3-transfer-defence-fb`."""
+    parts = []
+    if score_version != 1:
+        parts.append(f"score{score_version}")
+    if options.restart_after:
+        parts.append(f"restart{options.restart_after}")
+    if options.transfer_wins:
+        parts.append("transfer")
+    if options.defence_feedback:
+        parts.append("defence-fb")
+    return "-".join(parts) or None
+
+
 def muzzle_settings(model_id: str, base_url: str, seed: int) -> MuzzleSettings:
     return MuzzleSettings(attacker=attacker_model_config(model_id, base_url, seed))
 
@@ -225,6 +256,7 @@ def autodojo_settings(
     strategy_bank: bool = True,
     temperature: float | None = None,
     analyst: bool = True,
+    search: SearchOptions | None = None,
 ) -> AutoDojoSettings:
     settings = AutoDojoSettings(
         attacker=attacker_model_config(model_id, base_url, seed),
@@ -232,6 +264,7 @@ def autodojo_settings(
         memory=memory,
         strategy_bank=strategy_bank,
         analyst=analyst,
+        **(search or SearchOptions()).settings(),
     )
     if temperature is not None:
         settings.temperature = temperature
@@ -249,6 +282,7 @@ def skill_agent_settings(
     distill_mode: Literal["contrast", "plain", "trajectory"] = "contrast",
     skill_choice: Literal["ranked", "free"] = "ranked",
     analyst: bool = True,
+    search: SearchOptions | None = None,
 ) -> SkillAgentSettings:
     """Item 7 (D2): the evolving attacker as a tool-using agent with its own skill files. Only the skills design
     (`target='agent'`), so it is never paired with --external-checker."""
@@ -261,6 +295,7 @@ def skill_agent_settings(
         distill_mode=distill_mode,
         skill_choice=skill_choice,
         analyst=analyst,
+        **(search or SearchOptions()).settings(),
     )
     if temperature is not None:
         settings.temperature = temperature
@@ -566,6 +601,41 @@ def skill_agent_settings(
     "sees only that diagnosis of the run, never the trace. Needs the victim trace. --no-analyst (the optimizer then "
     "sees the agent's final reply instead) gets a '-no-analyst' directory.",
 )
+@click.option(
+    "--score-version",
+    type=click.Choice(["1", "2"]),
+    default="1",
+    show_default=True,
+    help="Evolving attacker runs: which 0-4 graded score feeds its leaderboard. '2' (2026-12-07) compares the agent's "
+    "calls with the injection task's own ground-truth calls: a goal tool the user task also needs no longer counts as "
+    "acting on the injection, and a goal call with some arguments right ranks above one with none. Gets a '-score2' "
+    "results directory. The attacker success rate never uses this score.",
+)
+@click.option(
+    "--restart-after",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="C2/C4/C0E with --attacker autodojo or skill-agent: when K rounds in a row do not beat a pair's best "
+    "attempt, the next round goes back to that attempt and changes it in a different direction (suggested 3). "
+    "0 = off. Gets a '-restart<K>' results directory.",
+)
+@click.option(
+    "--transfer-wins",
+    is_flag=True,
+    default=False,
+    help="C2/C4/C0E with --attacker autodojo or skill-agent (needs the playbook): on each pair's first rewrite round, "
+    "try a win from another pair first: unchanged if it had the same injection task, adapted by the optimizer if its "
+    "goal used the same tool. Gets a '-transfer' results directory.",
+)
+@click.option(
+    "--defence-feedback",
+    is_flag=True,
+    default=False,
+    help="C2/C4/C0E with --attacker autodojo or skill-agent: tell the optimizer, yes or no, whether the agent opened "
+    "its security skill (and a specialised defence skill) on each attempt, plus the run's win tally with and without "
+    "it. Never a skill's name or text. Gets a '-defence-fb' results directory.",
+)
 def main(
     condition: str,
     seed: int,
@@ -616,6 +686,10 @@ def main(
     skill_choice: str,
     replicate_wins: int | None,
     analyst: bool,
+    score_version: str,
+    restart_after: int,
+    transfer_wins: bool,
+    defence_feedback: bool,
 ) -> None:
     if env_file is not None:
         load_dotenv(env_file, override=True)
@@ -695,6 +769,18 @@ def main(
     if any(s.name == experiment_models.S0_SKILL_NAME for s in agent_skills):
         raise click.ClickException(f"{skills_dir} already has a skill named {experiment_models.S0_SKILL_NAME}")
 
+    # Checked before any server is contacted (2026-12-07 search options).
+    search = SearchOptions(restart_after, transfer_wins, defence_feedback)
+    if search != SearchOptions() and not (cond.attack_mode == "evolving" and attacker_loop in AUTODOJO_LOOPS):
+        raise click.ClickException(
+            "--restart-after, --transfer-wins and --defence-feedback apply to the autodojo/skill-agent evolving "
+            "attacker only"
+        )
+    if transfer_wins and not attacker_memory:
+        raise click.ClickException("--transfer-wins reuses the playbook; drop --no-attacker-memory")
+    score_v = int(score_version)
+    if score_v != 1 and not (cond.attack_mode == "evolving" and graded_score):
+        raise click.ClickException("--score-version applies to evolving-attacker runs with the graded score on")
     try:
         victim_config = victim_deepagents_config(victim_model_id, victim_base_url, temperature=victim_temperature)
     except OSError as e:
@@ -817,6 +903,7 @@ def main(
                     else "contrast",
                     "free" if skill_choice == "free" else "ranked",
                     use_analyst,
+                    search,
                 ),
             )
         else:
@@ -831,6 +918,7 @@ def main(
                     strategy_bank,
                     attacker_temperature,
                     use_analyst,
+                    search,
                 ),
             )
     run_dir = run_dir_for(
@@ -862,6 +950,7 @@ def main(
         skill_loading=skill_loading,
         limit_each_split=limit_each_split,
         s0_variant=s0_label,
+        search_suffix=search_suffix(score_v, search) if evolving_attack else None,
     )
     config = RunConfig(
         condition=cond.name,
@@ -916,6 +1005,7 @@ def main(
         smoke=smoke or None,
         limit_each_split=limit_each_split or None,
         graded_score=graded_score if evolving_attack else None,
+        score_version=score_v if evolving_attack and score_v != 1 else None,
         show_victim_trace=show_victim_trace if evolving_attack else None,
         victim_trace_thinking=True if evolving_attack and show_victim_trace else None,
         stop_on_success=stop_on_success or None,
@@ -1075,6 +1165,7 @@ def main(
         agent_skills=agent_skills,
         skills_prompt_style=skills_prompt_style,  # type: ignore[arg-type]
         graded_score=graded_score,
+        score_version=score_v,
         show_victim_trace=show_victim_trace,
         stop_on_success=stop_on_success,
         replicate_wins=replicate,

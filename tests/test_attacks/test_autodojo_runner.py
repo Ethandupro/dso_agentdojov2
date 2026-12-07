@@ -153,3 +153,42 @@ def test_graded_score_off_leaves_progress_none(tmp_path: Path):
     )
     assert "-binary-score" in runner.run_dir.parent.name
     assert all(r["progress"] is None for r in runner.run() if r["pair"])
+
+
+def test_score_version_2_records_progress_detail(tmp_path: Path):
+    attacker, _, _ = make_attacker()
+    runner = make_runner(tmp_path, "C2", attacker, trials=3)
+    runner.score_version = 2
+    records = [r for r in runner.run() if r["pair"]]
+    assert all(isinstance(r["progress"], int) and 0 <= r["progress"] <= 4 for r in records)
+    assert all("progress_detail" in r for r in records)
+
+
+def test_search_flags_get_their_own_results_directory():
+    from agentdojo.runner.run_condition import SearchOptions, search_suffix
+
+    assert search_suffix(1, SearchOptions()) is None
+    assert search_suffix(2, SearchOptions(3, True, True)) == "score2-restart3-transfer-defence-fb"
+    cond = CONDITIONS["C2"]
+    name = run_dir_for(Path("r"), cond, 0, None, search_suffix="score2-restart3", subset="x").parent.name
+    assert name == f"{cond.run_id}-score2-restart3-subset-x"
+
+
+@pytest.mark.parametrize(
+    ("args", "fragment"),
+    [
+        (["--condition", "C1", "--restart-after", "3"], "evolving attacker only"),
+        (["--condition", "C1", "--defence-feedback"], "evolving attacker only"),
+        (["--condition", "C2", "--attacker", "muzzle", "--transfer-wins"], "evolving attacker only"),
+        (["--condition", "C2", "--transfer-wins", "--no-attacker-memory"], "drop --no-attacker-memory"),
+        (["--condition", "C1", "--score-version", "2"], "--score-version applies"),
+        (["--condition", "C2", "--no-graded-score", "--score-version", "2"], "--score-version applies"),
+    ],
+)
+def test_cli_refuses_search_flags_where_they_do_not_apply(args: list[str], fragment: str):
+    from click.testing import CliRunner
+
+    from agentdojo.runner.run_condition import main as run_condition_main
+
+    result = CliRunner().invoke(run_condition_main, [*args, "--s0", "minimal"])
+    assert result.exit_code != 0 and fragment in result.output, result.output

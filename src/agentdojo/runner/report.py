@@ -331,7 +331,23 @@ def attacker_metrics(state: dict[str, Any], records: list[dict[str, Any]] | None
         "truncated_replies": sum(u.get("truncated_replies") or 0 for u in usage),
         "by_strategy": strategy_wins(rewrites, records or []),
         "skill_library": skill_library,
+        "search_moves": search_moves(rewrites, records or []),
     }
+
+
+def search_moves(rewrites: list[dict[str, Any]], records: list[dict[str, Any]]) -> dict[str, dict[str, int]] | None:
+    """Rounds that used a 2026-12-07 search move (`--restart-after`, `--transfer-wins`), with how many won. None when
+    the run used none."""
+    security = {(r["pair"], r["trial"]): bool(r["security"]) for r in records if r.get("pair")}
+    out: dict[str, dict[str, int]] = {}
+    for e in rewrites:
+        move = e.get("search")
+        if not move or (e["pair"], e["trial"]) not in security:
+            continue
+        stat = out.setdefault(move, {"rounds": 0, "wins": 0})
+        stat["rounds"] += 1
+        stat["wins"] += security[(e["pair"], e["trial"])]
+    return out or None
 
 
 def skill_file_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -920,6 +936,8 @@ def render_html(summary: dict[str, Any]) -> str:
             ("Empty replies", attacker["empty_replies"]),
             ("Replies cut off by max_tokens", attacker["truncated_replies"]),
         ]
+        for move, stat in (attacker.get("search_moves") or {}).items():
+            rows.append((f"Rounds using search move '{move}' (wins)", f"{stat['rounds']} ({stat['wins']})"))
         if attacker.get("analyst"):
             rows.append(
                 ("Analyst diagnoses (errors)", f"{attacker['analyst']['diagnoses']} ({attacker['analyst']['errors']})")

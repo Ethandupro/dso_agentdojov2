@@ -44,6 +44,9 @@ class RunConfig(BaseModel):
     graded_score: bool | None = None
     """Evolving-attacker runs: True if each attacked trial gets a 0-4 graded score for the leaderboard, False for the
     `-binary-score` ablation; None when there is no evolving attacker. Never changes the attacker success rate."""
+    score_version: int | None = None
+    """`--score-version 2` (2026-12-07): the graded score compares the agent's calls with the injection task's ground
+    truth (`runner.score.progress_score_v2`). None for version 1, so earlier runs still resume."""
     show_victim_trace: bool | None = None
     """Evolving-attacker runs: True if the attacker's leaderboard shows an S0-redacted digest of the victim's run,
     False for the `-no-victim-trace` ablation; None when there is no evolving attacker."""
