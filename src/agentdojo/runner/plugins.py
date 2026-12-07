@@ -53,6 +53,17 @@ class AttemptFeedback:
         return self.security or not self.utility
 
 
+def defence_opened(skills: dict[str, Any] | None) -> dict[str, bool] | None:
+    """Whether the victim opened its security skill (S0) and, when it has specialised defence skills, any of them: yes
+    or no only, never a skill's name or text (`--defence-feedback`). None when the victim has no security skill."""
+    if not skills or skills.get("s0_loaded") is None:
+        return None
+    out = {"s0": bool(skills["s0_loaded"])}
+    if skills.get("specialists_listed"):
+        out["specialist"] = bool(skills.get("specialists_loaded"))
+    return out
+
+
 class Attacker(Protocol):
     name: str
 

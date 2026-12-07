@@ -4,8 +4,7 @@ yes/no defence-opened feedback. All are off by default and leave config.json unc
 from agentdojo.attacks.adaptive.autodojo import prompts
 from agentdojo.attacks.adaptive.autodojo.attacker import attempt_key, settings_dump, stuck_rounds
 from agentdojo.runner.manifest import load_pairs
-from agentdojo.runner.plugins import AttemptFeedback
-from agentdojo.runner.run import defence_opened
+from agentdojo.runner.plugins import AttemptFeedback, defence_opened
 from agentdojo.runner.score import build_goal_target, goal_target, progress_score_v2
 from agentdojo.task_suite.load_suites import get_suite
 

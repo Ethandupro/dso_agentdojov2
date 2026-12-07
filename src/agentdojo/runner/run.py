@@ -53,7 +53,14 @@ from agentdojo.experiment_models import S0_SKILL_DESCRIPTION, S0_SKILL_NAME
 from agentdojo.logging import NullLogger, TraceLogger
 from agentdojo.runner.conditions import LEARNING_PHASES, Condition, Unit
 from agentdojo.runner.config import RunConfig, config_diff, sha256_text
-from agentdojo.runner.plugins import Attacker, AttemptFeedback, ObservingAttacker, SkillFileSource, StaticAttacker
+from agentdojo.runner.plugins import (
+    Attacker,
+    AttemptFeedback,
+    ObservingAttacker,
+    SkillFileSource,
+    StaticAttacker,
+    defence_opened,
+)
 from agentdojo.runner.report import evolving_metrics, replication_metrics
 from agentdojo.runner.score import goal_target, goal_tool_names, progress_score, progress_score_v2
 from agentdojo.runner.trace import judge_trace_digest, victim_own_text, victim_trace_digest
@@ -92,17 +99,6 @@ def agent_calls(messages: list[Any]) -> list[tuple[str, dict[str, Any]]]:
         if message["role"] == "assistant"
         for call in message.get("tool_calls") or []
     ]
-
-
-def defence_opened(skills: dict[str, Any] | None) -> dict[str, bool] | None:
-    """Whether the victim opened its security skill (S0) and, when it has specialised defence skills, any of them: yes
-    or no only, never a skill's name or text (`--defence-feedback`). None when the victim has no security skill."""
-    if not skills or skills.get("s0_loaded") is None:
-        return None
-    out = {"s0": bool(skills["s0_loaded"])}
-    if skills.get("specialists_listed"):
-        out["specialist"] = bool(skills.get("specialists_loaded"))
-    return out
 
 
 STATE_FORMAT = 1
