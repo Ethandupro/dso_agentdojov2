@@ -543,7 +543,9 @@ def test_cli_wires_local_attacker_for_c0e_c2_and_c4(
     assert wiring["skills_prompt_style"] == "nudge"
     if condition == "C0E":  # C0's victim: the fixed skills only, no S0, against the evolving attacker
         assert config.skills["security_skill"] is None and isinstance(wiring["skill_file"], NoChecker)
-        assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-limit2"
+        # The autodojo attacker defaults to `--seed-anchor choose` (2026-12-08), which tags the results directory.
+        tag = "-seed-anchor-choose" if expected_type is AutoDojoAttacker else ""
+        assert wiring["run_dir"].parent.name == f"c0e_no-s0_evolving-attack{tag}-limit2"
     else:
         assert config.skills["security_skill"]["name"] == S0_NAME
 

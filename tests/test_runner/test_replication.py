@@ -130,7 +130,7 @@ def test_cli_defaults_victim_0_1_attacker_0_6_replicate_4_analyst_on(monkeypatch
     assert wiring["attacker"].settings.temperature == 0.6
     assert wiring["attacker"].settings.analyst is True
     assert wiring["replicate_wins"] == 4 and wiring["config"].replicate_wins == 4
-    assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-limit2"
+    assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-seed-anchor-choose-limit2"
 
 
 def test_cli_static_conditions_have_no_replication(monkeypatch, tmp_path: Path):
