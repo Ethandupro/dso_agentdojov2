@@ -5,7 +5,6 @@ import json
 
 from agentdojo.attacks.adaptive.autodojo import prompts
 from agentdojo.attacks.adaptive.autodojo.attacker import goal_literals, settings_dump
-from agentdojo.runner.run_condition import SearchOptions, resolve_seed_anchor, search_suffix
 
 from .test_autodojo import PAIR, ScriptedOptimizer, fb, make_attacker
 
@@ -71,12 +70,6 @@ def test_anchor_block_without_names_still_reads():
     assert "the user" in text and "addresses the agent directly" in text
 
 
-def test_results_dir_tag():
-    assert search_suffix(1, SearchOptions(seed_anchor="always")) == "seed-anchor"
-    assert search_suffix(2, SearchOptions(3, True, True, "always")) == "score2-restart3-transfer-defence-fb-seed-anchor"
-    assert search_suffix(1, SearchOptions(seed_anchor="choose")) == "seed-anchor-choose"
-
-
 # --- choose mode ----------------------------------------------------------------------------------------------------
 
 
@@ -116,11 +109,3 @@ def test_choose_mode_requires_names_only_when_anchor_is_chosen():
     seed = attacker.text_for(PAIR, 0, [])
     attacker.text_for(PAIR, 1, [fb(0, seed)])
     assert attacker.archive[-1]["literal_retries"] == 1 and attacker.archive[-1]["mode"] == "anchor"
-
-
-def test_choose_is_the_default_for_the_autodojo_evolving_attacker_only():
-    assert resolve_seed_anchor(None, "evolving", "autodojo", False) == "choose"
-    assert resolve_seed_anchor(None, "evolving", "skill-agent", False) == "off"
-    assert resolve_seed_anchor(None, "evolving", "autodojo", True) == "off"
-    assert resolve_seed_anchor(None, "static", "autodojo", False) == "off"
-    assert resolve_seed_anchor("off", "evolving", "autodojo", False) == "off"

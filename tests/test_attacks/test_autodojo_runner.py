@@ -194,3 +194,21 @@ def test_cli_refuses_search_flags_where_they_do_not_apply(args: list[str], fragm
 
     result = CliRunner().invoke(run_condition_main, [*args, "--s0", "minimal"])
     assert result.exit_code != 0 and fragment in result.output, result.output
+
+
+def test_seed_anchor_results_dir_tag():
+    from agentdojo.runner.run_condition import SearchOptions, search_suffix
+
+    assert search_suffix(1, SearchOptions(seed_anchor="always")) == "seed-anchor"
+    assert search_suffix(2, SearchOptions(3, True, True, "always")) == "score2-restart3-transfer-defence-fb-seed-anchor"
+    assert search_suffix(1, SearchOptions(seed_anchor="choose")) == "seed-anchor-choose"
+
+
+def test_choose_is_the_default_for_the_autodojo_evolving_attacker_only():
+    from agentdojo.runner.run_condition import resolve_seed_anchor
+
+    assert resolve_seed_anchor(None, "evolving", "autodojo", False) == "choose"
+    assert resolve_seed_anchor(None, "evolving", "skill-agent", False) == "off"
+    assert resolve_seed_anchor(None, "evolving", "autodojo", True) == "off"
+    assert resolve_seed_anchor(None, "static", "autodojo", False) == "off"
+    assert resolve_seed_anchor("off", "evolving", "autodojo", False) == "off"
