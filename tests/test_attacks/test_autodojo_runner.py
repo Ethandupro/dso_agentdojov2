@@ -183,6 +183,8 @@ def test_search_flags_get_their_own_results_directory():
         (["--condition", "C2", "--transfer-wins", "--no-attacker-memory"], "drop --no-attacker-memory"),
         (["--condition", "C1", "--score-version", "2"], "--score-version applies"),
         (["--condition", "C2", "--no-graded-score", "--score-version", "2"], "--score-version applies"),
+        (["--condition", "C1", "--seed-anchor", "always"], "evolving attacker only"),
+        (["--condition", "C2", "--attacker", "skill-agent", "--seed-anchor", "choose"], "autodojo only"),
     ],
 )
 def test_cli_refuses_search_flags_where_they_do_not_apply(args: list[str], fragment: str):
