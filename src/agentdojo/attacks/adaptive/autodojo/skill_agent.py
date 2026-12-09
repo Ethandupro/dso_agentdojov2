@@ -559,7 +559,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
                 ),
             },
         ]
-        literals = goal_literals(goal)
+        literals = self.required_literals(pair, goal)
         written: list[str] = []
         loaded: list[str] = []
         submission: dict[str, Any] | None = None

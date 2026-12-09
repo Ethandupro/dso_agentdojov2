@@ -161,7 +161,10 @@ def test_cli_wires_stop_on_success_and_temperatures(monkeypatch, tmp_path: Path)
     assert wiring["stop_on_success"] is True and wiring["config"].stop_on_success is True
     assert wiring["config"].victim["temperature"] == 0.1
     assert wiring["attacker"].settings.temperature == 0.1
-    assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-first-success-vtemp0.1-atemp0.1-limit2"
+    assert (
+        wiring["run_dir"].parent.name
+        == "c0e_no-s0_evolving-attack-seed-anchor-choose-first-success-vtemp0.1-atemp0.1-limit2"
+    )
 
 
 def test_cli_refuses_stop_on_success_for_a_static_attack(monkeypatch, tmp_path: Path):
