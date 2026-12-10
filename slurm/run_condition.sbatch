@@ -3,7 +3,9 @@
 #
 # Each job starts the model servers on its own GPU, runs `run_condition` with the arguments you give, and stops the
 # servers. When the 4 hours run out, Slurm kills the job; the runner saves a checkpoint after every trial, so the next
-# job with the same arguments resumes where this one stopped. Submit several jobs with the same --job-name and
+# job with the same arguments resumes where this one stopped. The run is stopped cleanly (Ctrl-C, so it writes its
+# partial report) STOP_MARGIN_MIN minutes (default 10) before the 4 hours end, and then the servers are shut down,
+# so the GPU is always handed back with nothing left running. Submit several jobs with the same --job-name and
 # --dependency=singleton: Slurm then runs them one after another. When the run finishes, the job cancels the rest.
 #
 #   for i in $(seq 9); do
@@ -32,6 +34,10 @@ case " $* " in
   *" --condition C2 "* | *" --condition C4 "* | *" --condition C0E "*) ATTACKER=1 ;;
 esac
 
+JOB_START=$(date +%s)
+JOB_SECONDS=${JOB_SECONDS:-14400}   # matches --time=04:00:00 above
+STOP_MARGIN_MIN=${STOP_MARGIN_MIN:-10}
+
 stop_servers() { bash local_victim/serve_all.sh stop >/dev/null 2>&1 || true; }
 trap stop_servers EXIT
 
@@ -41,11 +47,23 @@ if ! ONE_GPU=$GPU ATTACKER=$ATTACKER ATTACKER_DRAFT=none bash local_victim/serve
   exit 1
 fi
 
-uv run --extra deepagents python -m agentdojo.runner.run_condition "$@" \
+left=$((JOB_SECONDS - ($(date +%s) - JOB_START) - STOP_MARGIN_MIN * 60))
+if [ "$left" -le 60 ]; then
+  echo "no time left for the run after starting the servers" >&2
+  exit 1
+fi
+echo "servers ready; running for at most $((left / 60)) minutes"
+# Python is started directly (not through `uv run`) so the Ctrl-C from `timeout` reaches the runner itself.
+uv sync --extra deepagents --quiet || exit 1
+timeout --signal=INT --kill-after=120 "$left" \
+  .venv/bin/python -m agentdojo.runner.run_condition "$@" \
   --victim-base-url "http://localhost:$VICTIM_PORT/v1" \
   --attacker-base-url "http://localhost:$ATTACKER_PORT/v1"
 status=$?
 
+if [ "$status" -eq 124 ] || [ "$status" -eq 130 ]; then
+  echo "time is up for this job; the next job with the same name resumes the run"
+fi
 if [ "$status" -eq 0 ] && [ -n "${SLURM_JOB_NAME:-}" ]; then
   echo "run finished; cancelling the waiting jobs named $SLURM_JOB_NAME"
   scancel -u "$USER" --name="$SLURM_JOB_NAME" --state=PENDING || true

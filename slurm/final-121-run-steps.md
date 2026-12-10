@@ -119,3 +119,36 @@ uv run python -m agentdojo.runner.compare results-final --out results-final/comp
 - Rough time per condition (from C1's 1.7 min per trial, about 3.8 useful hours per job): C0, C1 and C3 about
   32-35 GPU hours (9-10 jobs); C2, C4 and C0E have attacker, analyst and replication calls, so roughly 1.5-2x that
   (14-18 jobs). Check the real speed with Step 5 after the first job and adjust.
+
+## Moving runs that were started before Slurm (e.g. the 64-pair C2 and C4 in `results-1207`)
+
+1. In each run's tmux window press `Ctrl-c` once and wait for "Interrupted. Partial report". The run keeps every
+   finished trial.
+2. Stop your own model servers: `bash local_victim/serve_all.sh stop`, then check `nvidia-smi` shows none of your
+   processes. From now on the job script starts and stops the servers itself.
+3. Submit the same run command through the job script, with the same flags it was started with:
+
+```bash
+for i in $(seq 12); do
+  sbatch --job-name=c2-64 --dependency=singleton slurm/run_condition.sbatch \
+    --condition C2 --s0 minimal \
+    --subset skillfile_evolution/subsets/banking_travel_64.txt --trials-per-pair 9 \
+    --env-file ~/api.env \
+    --attacker skill-agent --distill-every 4 --distill-mode contrast --seed-anchor choose \
+    --score-version 2 --restart-after 3 --transfer-wins --defence-feedback --replicate-wins 4 \
+    --results-root results-1207
+done
+for i in $(seq 12); do
+  sbatch --job-name=c4-64 --dependency=singleton slurm/run_condition.sbatch \
+    --condition C4 --s0 minimal \
+    --subset skillfile_evolution/subsets/banking_travel_64.txt --trials-per-pair 9 \
+    --env-file ~/api.env \
+    --attacker skill-agent --distill-every 4 --distill-mode contrast --seed-anchor choose \
+    --score-version 2 --restart-after 3 --transfer-wins --defence-feedback --replicate-wins 4 \
+    --defender library --judge-trigger batched --judge-evidence rich --rule-match paraphrase \
+    --results-root results-1207
+done
+```
+
+If the first job's log says "holds a run with a different config", a flag differs from the original command: the
+message lists which one. Fix that flag and submit again.
