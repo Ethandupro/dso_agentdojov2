@@ -395,3 +395,6 @@ runs/
 
 # Experiment runner output (agentdojo.runner.run_condition)
 /results/
+
+# Slurm job logs (slurm/run_condition.sbatch)
+/slurm-logs/
