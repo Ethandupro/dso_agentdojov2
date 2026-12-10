@@ -184,7 +184,7 @@ def test_search_flags_get_their_own_results_directory():
         (["--condition", "C1", "--score-version", "2"], "--score-version applies"),
         (["--condition", "C2", "--no-graded-score", "--score-version", "2"], "--score-version applies"),
         (["--condition", "C1", "--seed-anchor", "always"], "evolving attacker only"),
-        (["--condition", "C2", "--attacker", "skill-agent", "--seed-anchor", "choose"], "autodojo only"),
+        (["--condition", "C2", "--attacker", "muzzle", "--seed-anchor", "choose"], "evolving attacker only"),
     ],
 )
 def test_cli_refuses_search_flags_where_they_do_not_apply(args: list[str], fragment: str):
@@ -204,11 +204,28 @@ def test_seed_anchor_results_dir_tag():
     assert search_suffix(1, SearchOptions(seed_anchor="choose")) == "seed-anchor-choose"
 
 
-def test_choose_is_the_default_for_the_autodojo_evolving_attacker_only():
+def test_choose_is_the_default_for_the_autodojo_and_skill_agent_evolving_attackers():
     from agentdojo.runner.run_condition import resolve_seed_anchor
 
     assert resolve_seed_anchor(None, "evolving", "autodojo", False) == "choose"
-    assert resolve_seed_anchor(None, "evolving", "skill-agent", False) == "off"
+    assert resolve_seed_anchor(None, "evolving", "skill-agent", False) == "choose"
+    assert resolve_seed_anchor(None, "evolving", "muzzle", False) == "off"
     assert resolve_seed_anchor(None, "evolving", "autodojo", True) == "off"
     assert resolve_seed_anchor(None, "static", "autodojo", False) == "off"
     assert resolve_seed_anchor("off", "evolving", "autodojo", False) == "off"
+
+
+def test_skill_agent_with_distillation_is_the_default_evolving_attacker():
+    """User decision 2026-12-10: distillation is the default for every evolving-attacker run."""
+    from agentdojo.runner.run_condition import DEFAULT_DISTILL_EVERY, resolve_attacker_loop, resolve_distill_every
+
+    assert resolve_attacker_loop(None, "evolving", False) == "skill-agent"
+    assert resolve_attacker_loop(None, "evolving", True) == "autodojo"
+    assert resolve_attacker_loop(None, "static", False) == "autodojo"
+    assert resolve_attacker_loop("autodojo", "evolving", False) == "autodojo"
+    assert DEFAULT_DISTILL_EVERY == 8
+    assert resolve_distill_every(None, "evolving", "skill-agent") == 8
+    assert resolve_distill_every(None, "evolving", "autodojo") == 0
+    assert resolve_distill_every(None, "static", "autodojo") == 0
+    assert resolve_distill_every(0, "evolving", "skill-agent") == 0
+    assert resolve_distill_every(3, "evolving", "skill-agent") == 3

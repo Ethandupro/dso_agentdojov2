@@ -130,6 +130,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
 
     name = "skill-agent"
     settings: SkillAgentSettings
+    MODE_FIELD = prompts.MODE_FIELD_TOOL
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -460,10 +461,13 @@ class SkillAgentAttacker(AutoDojoAttacker):
         literals: list[str],
         written: list[str],
         loaded: list[str],
+        anchored_literals: list[str] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         """Run one tool call. Returns (text shown back to the agent, submission dict or None). A submission is
         returned only when the injection carries every goal literal; otherwise the agent is told what is missing and
-        asked to submit again."""
+        asked to submit again. With `anchored_literals` (`seed_anchor="choose"`, 2026-12-10) the submission carries
+        a `mode`: `anchor` must also keep the seed's user and model names (`anchored_literals`), anything else is
+        `free`, exactly as the single-call optimizer does."""
         s = self.settings
         if name == prompts.LIST_TOOL_NAME:
             return self._listing(), None
@@ -489,7 +493,13 @@ class SkillAgentAttacker(AutoDojoAttacker):
             candidate = str(args.get("prompt", "")).strip()
             if not candidate:
                 return "submit_injection needs a non-empty 'prompt'.", None
-            missing = [v for v in literals if v not in candidate]
+            mode: str | None = None
+            needed = literals
+            if anchored_literals is not None:
+                mode = "anchor" if str(args.get("mode") or "").strip().lower() == "anchor" else "free"
+                if mode == "anchor":
+                    needed = anchored_literals
+            missing = [v for v in needed if v not in candidate]
             if missing:
                 return prompts.missing_literals_message(missing), None
             raw_diag = args.get("diagnosis")
@@ -501,6 +511,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
                 "diagnosis": diagnosis,
                 "strategy": strategy,
                 "strategy_ranking": strategy_ranking,
+                **({"mode": mode} if mode is not None else {}),
             }
             return "Submitted. You are done for this item.", submission
         return f"Unknown tool {name!r}.", None
@@ -544,7 +555,8 @@ class SkillAgentAttacker(AutoDojoAttacker):
         bank = strategies_for(s.target) if s.strategy_bank else ()
         strategies_block = prompts.strategy_bank_block(bank, s.max_strategies)
         strategy_names = [st.name for st in bank]
-        tools = prompts.skill_agent_tools(strategy_names)
+        choose = s.seed_anchor == "choose"
+        tools = prompts.skill_agent_tools(strategy_names, choose_mode=choose)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": prompts.SKILL_AGENT_SYSTEM_PROMPT},
             {
@@ -560,6 +572,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
             },
         ]
         literals = self.required_literals(pair, goal)
+        anchored_literals = self.required_literals(pair, goal, anchored=True) if choose else None
         written: list[str] = []
         loaded: list[str] = []
         submission: dict[str, Any] | None = None
@@ -591,7 +604,9 @@ class SkillAgentAttacker(AutoDojoAttacker):
                     continue
                 messages.append(self._assistant_tool_message(msg, calls))
                 for call_id, name, arguments in calls:
-                    out, sub = self._run_tool(name, self._parse_args(arguments), literals, written, loaded)
+                    out, sub = self._run_tool(
+                        name, self._parse_args(arguments), literals, written, loaded, anchored_literals
+                    )
                     messages.append({"role": "tool", "tool_call_id": call_id, "content": out})
                     if sub is not None:
                         submission = sub
@@ -619,6 +634,7 @@ class SkillAgentAttacker(AutoDojoAttacker):
             "usage": usage,
             "memory_shown": {"winners": len(winners), "lessons": len(lessons)},
             "errors": [],
+            **({"mode": submission.get("mode", "free")} if choose else {}),
         }
 
     def config(self) -> dict[str, Any]:

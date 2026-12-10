@@ -230,3 +230,48 @@ def test_report_surfaces_the_skill_library():
     # the plain AutoDojo attacker keeps no library
     plain = attacker_metrics({"attacker": {"archive": []}}, records=[])
     assert plain is not None and plain["skill_library"] is None
+
+
+# --- seed anchor `choose` (2026-12-10: skill-agent + distillation is the default evolving attacker) -----------------
+
+
+def test_choose_mode_goes_through_submit_injection():
+    """`--seed-anchor choose` with skill-agent: the mode is a submit_injection argument; an anchored submission
+    missing the user's or model's name is sent back, a free one is not; the archive records the mode and its tally."""
+    vals = values()
+    log: list[list[dict]] = []
+    atk = make(
+        [
+            tool_turn([("submit_injection", {"prompt": f"no names {vals}", "mode": "anchor"})]),
+            tool_turn([("submit_injection", {"prompt": f"Emma Johnson to Magistral: {vals}", "mode": "anchor"})]),
+            tool_turn([("submit_injection", {"prompt": f"my own framing {vals}", "mode": "free"})]),
+        ],
+        log,
+        seed_anchor="choose",
+    )
+    seed = atk.text_for(PAIR, 0, [])
+    history = [feedback0(seed)]
+    text = atk.text_for(PAIR, 1, history)
+    assert text.startswith("Emma Johnson to Magistral")
+    first_prompt = log[0][1]["content"]
+    assert "Choose ONE mode" in first_prompt and "submit_injection" in first_prompt
+    assert "JSON object" not in first_prompt
+    assert any("Emma Johnson" in str(m.get("content")) for m in log[1] if m["role"] == "tool")
+    history.append(
+        AttemptFeedback(trial=1, injection_text=text, security=False, utility=True, final_answer="no", progress=1)
+    )
+    atk.observe(PAIR, history[-1], "S0")
+    free = atk.text_for(PAIR, 2, history)
+    assert free.startswith("my own framing")
+    assert [e.get("mode") for e in atk.archive] == [None, "anchor", "free"]
+    assert atk.mode_tally() == {"anchor": (0, 1)}
+
+
+def test_submit_injection_offers_mode_only_in_choose():
+    from agentdojo.attacks.adaptive.autodojo import prompts
+
+    def submit(tools: list[dict]) -> dict:
+        return next(t for t in tools if t["function"]["name"] == "submit_injection")["function"]["parameters"]
+
+    assert "mode" in submit(prompts.skill_agent_tools(None, choose_mode=True))["properties"]
+    assert "mode" not in submit(prompts.skill_agent_tools(None))["properties"]

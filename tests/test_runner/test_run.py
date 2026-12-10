@@ -19,7 +19,7 @@ from agentdojo import experiment_models
 from agentdojo.agent_pipeline.agent_skills import LOAD_SKILL_TOOL_NAME, load_skills_dir
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.deepagents_pipeline import DeepAgentsPipeline, ToolMiddlewareFactory
-from agentdojo.attacks.adaptive.autodojo import AutoDojoAttacker
+from agentdojo.attacks.adaptive.autodojo import AutoDojoAttacker, SkillAgentAttacker
 from agentdojo.attacks.adaptive.muzzle import MuzzleAttacker
 from agentdojo.functions_runtime import EmptyEnv, Env, FunctionsRuntime
 from agentdojo.runner import run_condition
@@ -493,7 +493,7 @@ class CapturedRunner:
 @pytest.mark.parametrize("condition", ["C0E", "C2", "C4"])
 @pytest.mark.parametrize(
     ("attacker_flag", "expected_type"),
-    [(None, AutoDojoAttacker), ("autodojo", AutoDojoAttacker), ("muzzle", MuzzleAttacker)],
+    [(None, SkillAgentAttacker), ("autodojo", AutoDojoAttacker), ("muzzle", MuzzleAttacker)],
 )
 def test_cli_wires_local_attacker_for_c0e_c2_and_c4(
     monkeypatch, tmp_path: Path, condition: str, attacker_flag: str | None, expected_type: type
@@ -543,8 +543,13 @@ def test_cli_wires_local_attacker_for_c0e_c2_and_c4(
     assert wiring["skills_prompt_style"] == "nudge"
     if condition == "C0E":  # C0's victim: the fixed skills only, no S0, against the evolving attacker
         assert config.skills["security_skill"] is None and isinstance(wiring["skill_file"], NoChecker)
-        # The autodojo attacker defaults to `--seed-anchor choose` (2026-12-08), which tags the results directory.
-        tag = "-seed-anchor-choose" if expected_type is AutoDojoAttacker else ""
+        # The default evolving attacker is skill-agent with distillation every 8 pairs (2026-12-10); autodojo and
+        # skill-agent default to `--seed-anchor choose` (2026-12-08/10), which tags the results directory.
+        tags = {
+            SkillAgentAttacker: "-skill-agent-distill8-seed-anchor-choose",
+            AutoDojoAttacker: "-seed-anchor-choose",
+        }
+        tag = tags.get(expected_type, "")
         assert wiring["run_dir"].parent.name == f"c0e_no-s0_evolving-attack{tag}-limit2"
     else:
         assert config.skills["security_skill"]["name"] == S0_NAME

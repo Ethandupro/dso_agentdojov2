@@ -130,7 +130,7 @@ def test_cli_defaults_victim_0_1_attacker_0_6_replicate_4_analyst_on(monkeypatch
     assert wiring["attacker"].settings.temperature == 0.6
     assert wiring["attacker"].settings.analyst is True
     assert wiring["replicate_wins"] == 4 and wiring["config"].replicate_wins == 4
-    assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-seed-anchor-choose-limit2"
+    assert wiring["run_dir"].parent.name == "c0e_no-s0_evolving-attack-skill-agent-distill8-seed-anchor-choose-limit2"
 
 
 def test_cli_static_conditions_have_no_replication(monkeypatch, tmp_path: Path):
@@ -153,11 +153,22 @@ def test_cli_new_flags_name_their_directories(monkeypatch, tmp_path: Path):
     assert (settings.distill_mode, settings.skill_choice, settings.analyst) == ("trajectory", "free", False)
     assert wiring["replicate_wins"] == 2
     assert wiring["run_dir"].parent.name == (
-        "c2_static-s0_evolving-attack-skill-agent-distill3-traj-free-skills-no-analyst-rep2-limit2"
+        "c2_static-s0_evolving-attack-skill-agent-distill3-traj-free-skills-no-analyst-seed-anchor-choose-rep2-limit2"
     )
 
 
 def test_cli_skill_choice_needs_the_skill_agent(monkeypatch, tmp_path: Path):
-    args = ["--condition", "C2", "--results-root", str(tmp_path), "--limit", "2", "--skill-choice", "free"]
+    args = [
+        "--condition",
+        "C2",
+        "--results-root",
+        str(tmp_path),
+        "--limit",
+        "2",
+        "--skill-choice",
+        "free",
+        "--attacker",
+        "autodojo",
+    ]
     result, _ = captured_cli(monkeypatch, args)
     assert result.exit_code != 0 and "--attacker skill-agent" in result.output
