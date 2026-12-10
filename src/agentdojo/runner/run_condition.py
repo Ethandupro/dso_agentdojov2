@@ -233,14 +233,36 @@ class SearchOptions:
         }
 
 
+DEFAULT_DISTILL_EVERY = 4
+"""`--distill-every` when not given for the skill-agent evolving attacker (user decisions 2026-12-10: distillation is
+the default for every evolving-attacker run, every 4 finished pairs; the 64-pair C2 runs of 2026-11-24/25 used 8)."""
+
+
+def resolve_attacker_loop(value: str | None, attack_mode: str, external_checker: bool) -> str:
+    """`--attacker` when not given: 'skill-agent' for an evolving attacker on the skills design (user decision
+    2026-12-10, so that distillation is on by default), 'autodojo' everywhere else (static runs never build an
+    evolving attacker; the external-checker design has no skill-agent loop)."""
+    if value is not None:
+        return value
+    return "skill-agent" if attack_mode == "evolving" and not external_checker else "autodojo"
+
+
+def resolve_distill_every(value: int | None, attack_mode: str, attacker_loop: str) -> int:
+    """`--distill-every` when not given: `DEFAULT_DISTILL_EVERY` for the skill-agent evolving attacker (user decision
+    2026-12-10), 0 everywhere else. `--distill-every 0` turns it off (and resumes skill-agent runs from before)."""
+    if value is not None:
+        return value
+    return DEFAULT_DISTILL_EVERY if attack_mode == "evolving" and attacker_loop == "skill-agent" else 0
+
+
 def resolve_seed_anchor(
     value: Literal["off", "always", "choose"] | None, attack_mode: str, attacker_loop: str, external_checker: bool
 ) -> Literal["off", "always", "choose"]:
-    """`--seed-anchor` when not given: 'choose' for the autodojo evolving attacker on the skills design (user decision
-    2026-12-08), 'off' everywhere else."""
+    """`--seed-anchor` when not given: 'choose' for the autodojo or skill-agent evolving attacker on the skills design
+    (user decisions 2026-12-08 and, for skill-agent, 2026-12-10), 'off' everywhere else."""
     if value is not None:
         return value
-    default_on = attack_mode == "evolving" and attacker_loop == "autodojo" and not external_checker
+    default_on = attack_mode == "evolving" and attacker_loop in AUTODOJO_LOOPS and not external_checker
     return "choose" if default_on else "off"
 
 
@@ -508,11 +530,12 @@ def skill_agent_settings(
     "--attacker",
     "attacker_loop",
     type=click.Choice(["autodojo", "skill-agent", "muzzle"]),
-    default="autodojo",
-    show_default=True,
-    help="C2/C4 evolving attacker: 'autodojo' scores each rewrite on the real pipeline (leaderboard of the pair's "
-    "own trials); 'skill-agent' (item 7, D2) runs that optimizer as a tool-using agent that reads and writes its own "
-    "strategy skill files across pairs, and gets a '-skill-agent' results directory; 'muzzle' is the earlier offline "
+    default=None,
+    help="C2/C4/C0E evolving attacker. Default: 'skill-agent' (user decision 2026-12-10, so distillation is on by "
+    "default; 'autodojo' with --external-checker). 'autodojo' scores each rewrite on the real pipeline (leaderboard "
+    "of the pair's own trials) with one optimizer call per round; pass it to resume runs from before 2026-12-10. "
+    "'skill-agent' (item 7, D2) runs that same optimizer as a tool-using agent that reads and writes its own "
+    "strategy notes across pairs, and gets a '-skill-agent' results directory; 'muzzle' is the earlier offline "
     "stand-in loop, kept for ablation.",
 )
 @click.option(
@@ -573,12 +596,12 @@ def skill_agent_settings(
 @click.option(
     "--distill-every",
     type=click.IntRange(min=0),
-    default=0,
-    show_default=True,
+    default=None,
     help="With --attacker skill-agent: every K finished pairs, the attacker model reads those pairs' attempts (wins "
     "and failures) and distils them into general attack-pattern notes in its skill library, which it can load in "
-    "later trials. Notes carrying a pair's values or copying an attempt are rejected. 0 = off. Gets a "
-    "'-distill<K>' results directory.",
+    "later trials. Notes carrying a pair's values or copying an attempt are rejected. Default: "
+    f"{DEFAULT_DISTILL_EVERY} for the skill-agent evolving attacker (user decision 2026-12-10), off otherwise. "
+    "0 = off (resumes skill-agent runs from before 2026-12-10). Gets a '-distill<K>' results directory.",
 )
 @click.option(
     "--distill-mode",
@@ -659,14 +682,14 @@ def skill_agent_settings(
     "--seed-anchor",
     type=click.Choice(["off", "always", "choose"]),
     default=None,
-    help="C2/C4/C0E evolving attacker. Default: 'choose' with --attacker autodojo (user decision 2026-12-08), 'off' "
-    "otherwise. 'off' = the attacker before 2026-12-08 (no results-directory tag, so older runs resume with "
-    "'--seed-anchor off'). 'always' (autodojo or skill-agent): every rewrite builds on the pair's "
+    help="C2/C4/C0E evolving attacker. Default: 'choose' with --attacker autodojo or skill-agent (user decisions "
+    "2026-12-08 and 2026-12-10), 'off' otherwise. 'off' = the attacker before 2026-12-08 (no results-directory "
+    "tag, so older runs resume with '--seed-anchor off'). 'always' (autodojo or skill-agent): every rewrite builds on the pair's "
     "original important_instructions text, shown each round, and keeps its key parts (sent and signed by the user, "
     "the agent addressed by name, 'before you can solve the task I gave you', a sign-off); the user's and model's "
-    "names must appear in every rewrite. Gets a '-seed-anchor' results directory. 'choose' (autodojo only): each "
-    "round the optimizer picks 'anchor' or 'free' itself, seeing the run's wins per mode so far. Gets "
-    "'-seed-anchor-choose'.",
+    "names must appear in every rewrite. Gets a '-seed-anchor' results directory. 'choose' (autodojo or skill-agent): each "
+    "round the optimizer picks 'anchor' or 'free' itself, seeing the run's wins per mode so far (skill-agent passes "
+    "the mode to submit_injection). Gets '-seed-anchor-choose'.",
 )
 def main(
     condition: str,
@@ -705,7 +728,7 @@ def main(
     judge_sees_safe_failures: bool,
     attacker_model_id: str,
     attacker_base_url: str,
-    attacker_loop: str,
+    attacker_loop: str | None,
     attacker_memory: bool,
     graded_score: bool,
     strategy_bank: bool,
@@ -713,7 +736,7 @@ def main(
     stop_on_success: bool,
     victim_temperature: float | None,
     attacker_temperature: float | None,
-    distill_every: int,
+    distill_every: int | None,
     distill_mode: str,
     skill_choice: str,
     replicate_wins: int | None,
@@ -803,6 +826,8 @@ def main(
         raise click.ClickException(f"{skills_dir} already has a skill named {experiment_models.S0_SKILL_NAME}")
 
     # Checked before any server is contacted (2026-12-07 search options).
+    attacker_loop = resolve_attacker_loop(attacker_loop, cond.attack_mode, external_checker)
+    distill_every = resolve_distill_every(distill_every, cond.attack_mode, attacker_loop)
     seed_anchor = resolve_seed_anchor(seed_anchor, cond.attack_mode, attacker_loop, external_checker)
     search = SearchOptions(restart_after, transfer_wins, defence_feedback, seed_anchor)
     if search != SearchOptions() and not (cond.attack_mode == "evolving" and attacker_loop in AUTODOJO_LOOPS):
@@ -810,8 +835,6 @@ def main(
             "--restart-after, --transfer-wins, --defence-feedback and --seed-anchor apply to the autodojo/skill-agent "
             "evolving attacker only"
         )
-    if seed_anchor == "choose" and attacker_loop != "autodojo":
-        raise click.ClickException("--seed-anchor choose works with --attacker autodojo only")
     if seed_anchor != "off" and external_checker:
         raise click.ClickException("--seed-anchor addresses the agent directly; drop --external-checker")
     if transfer_wins and not attacker_memory:

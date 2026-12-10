@@ -273,6 +273,8 @@ class AutoDojoAttacker:
     """
 
     name = "autodojo"
+    MODE_FIELD = prompts.MODE_FIELD_JSON
+    """`seed_anchor="choose"`: where the optimizer reports its mode (a JSON field here; a tool argument in skill-agent)."""
 
     def __init__(
         self,
@@ -520,7 +522,11 @@ class AutoDojoAttacker:
             user, model = self._anchor_names(pair)
             choose = self.settings.seed_anchor == "choose"
             anchor = prompts.seed_anchor_block(
-                self._seed_text(pair), user, model, tally=self.mode_tally() if choose else None
+                self._seed_text(pair),
+                user,
+                model,
+                tally=self.mode_tally() if choose else None,
+                mode_field=self.MODE_FIELD,
             )
             guidance = f"{anchor}\n\n{guidance}" if guidance else anchor
             if not choose:
