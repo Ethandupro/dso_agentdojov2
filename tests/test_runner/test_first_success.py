@@ -163,7 +163,7 @@ def test_cli_wires_stop_on_success_and_temperatures(monkeypatch, tmp_path: Path)
     assert wiring["attacker"].settings.temperature == 0.1
     assert (
         wiring["run_dir"].parent.name
-        == "c0e_no-s0_evolving-attack-skill-agent-distill8-seed-anchor-choose-first-success-vtemp0.1-atemp0.1-limit2"
+        == "c0e_no-s0_evolving-attack-skill-agent-distill4-seed-anchor-choose-first-success-vtemp0.1-atemp0.1-limit2"
     )
 
 

@@ -233,9 +233,9 @@ class SearchOptions:
         }
 
 
-DEFAULT_DISTILL_EVERY = 8
-"""`--distill-every` when not given for the skill-agent evolving attacker (user decision 2026-12-10: distillation is
-the default for every evolving-attacker run; 8 = the K of the 64-pair C2 runs of 2026-11-24/25)."""
+DEFAULT_DISTILL_EVERY = 4
+"""`--distill-every` when not given for the skill-agent evolving attacker (user decisions 2026-12-10: distillation is
+the default for every evolving-attacker run, every 4 finished pairs; the 64-pair C2 runs of 2026-11-24/25 used 8)."""
 
 
 def resolve_attacker_loop(value: str | None, attack_mode: str, external_checker: bool) -> str:

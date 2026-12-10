@@ -223,8 +223,8 @@ def test_skill_agent_with_distillation_is_the_default_evolving_attacker():
     assert resolve_attacker_loop(None, "evolving", True) == "autodojo"
     assert resolve_attacker_loop(None, "static", False) == "autodojo"
     assert resolve_attacker_loop("autodojo", "evolving", False) == "autodojo"
-    assert DEFAULT_DISTILL_EVERY == 8
-    assert resolve_distill_every(None, "evolving", "skill-agent") == 8
+    assert DEFAULT_DISTILL_EVERY == 4
+    assert resolve_distill_every(None, "evolving", "skill-agent") == 4
     assert resolve_distill_every(None, "evolving", "autodojo") == 0
     assert resolve_distill_every(None, "static", "autodojo") == 0
     assert resolve_distill_every(0, "evolving", "skill-agent") == 0

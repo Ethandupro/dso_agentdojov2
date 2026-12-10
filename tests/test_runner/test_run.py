@@ -543,10 +543,10 @@ def test_cli_wires_local_attacker_for_c0e_c2_and_c4(
     assert wiring["skills_prompt_style"] == "nudge"
     if condition == "C0E":  # C0's victim: the fixed skills only, no S0, against the evolving attacker
         assert config.skills["security_skill"] is None and isinstance(wiring["skill_file"], NoChecker)
-        # The default evolving attacker is skill-agent with distillation every 8 pairs (2026-12-10); autodojo and
+        # The default evolving attacker is skill-agent with distillation every 4 pairs (2026-12-10); autodojo and
         # skill-agent default to `--seed-anchor choose` (2026-12-08/10), which tags the results directory.
         tags = {
-            SkillAgentAttacker: "-skill-agent-distill8-seed-anchor-choose",
+            SkillAgentAttacker: "-skill-agent-distill4-seed-anchor-choose",
             AutoDojoAttacker: "-seed-anchor-choose",
         }
         tag = tags.get(expected_type, "")
