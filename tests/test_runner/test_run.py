@@ -25,7 +25,7 @@ from agentdojo.functions_runtime import EmptyEnv, Env, FunctionsRuntime
 from agentdojo.runner import run_condition
 from agentdojo.runner.compare import write_comparison
 from agentdojo.runner.conditions import CONDITIONS, PairFilter, Unit, build_units, load_subset
-from agentdojo.runner.config import RunConfig
+from agentdojo.runner.config import RunConfig, config_diff, ignored_config_diff
 from agentdojo.runner.manifest import DEFAULT_MANIFEST_PATH, Pair
 from agentdojo.runner.plugins import AttemptFeedback, FixedSkillFile, NoChecker, StaticAttacker
 from agentdojo.runner.run import ConfigMismatchError, Runner, VictimFactory, quick_summary, run_dir_for
@@ -410,6 +410,43 @@ def test_resume_refuses_a_different_config(tmp_path: Path):
         make_runner(tmp_path, "C1", victim={"model_id": "other"}).run()
     # Only the creation time may differ.
     make_runner(tmp_path, "C1", created_at="later").run(max_units=1)
+
+
+def test_resume_ignores_server_urls_and_git_commit(tmp_path: Path):
+    # Under Slurm every job serves the models on its own ports, and the code may be pulled between jobs.
+    make_runner(
+        tmp_path,
+        "C1",
+        victim={"model_id": "scripted", "base_url": "http://localhost:8000/v1"},
+        code={"git_commit": "aaa", "git_dirty": False},
+    ).run(max_units=1)
+    runner = make_runner(
+        tmp_path,
+        "C1",
+        victim={"model_id": "scripted", "base_url": "http://localhost:21302/v1"},
+        code={"git_commit": "bbb", "git_dirty": True},
+    )
+    runner.run(max_units=1)
+    # config.json keeps the first values; the new ones are recorded per resume.
+    assert json.loads(runner.config_path.read_text())["victim"]["base_url"] == "http://localhost:8000/v1"
+    (resume,) = read_jsonl(runner.resumes_path)
+    assert any(c.startswith("victim.base_url:") for c in resume["changes"])
+    assert any(c.startswith("code.git_commit:") for c in resume["changes"])
+    # A real setting still blocks the resume, and the message names only it.
+    with pytest.raises(ConfigMismatchError, match="victim.model_id") as err:
+        make_runner(tmp_path, "C1", victim={"model_id": "other", "base_url": "http://x/v1"}).run()
+    assert "base_url" not in str(err.value)
+
+
+def test_config_diff_ignores_base_url_at_any_depth():
+    old = {"attacker": {"settings": {"attacker": {"base_url": "a", "model_id": "m"}}}, "judge": {"base_url": "j"}}
+    new = {"attacker": {"settings": {"attacker": {"base_url": "b", "model_id": "m"}}}, "judge": {"base_url": "k"}}
+    assert config_diff(old, new) == []
+    assert len(ignored_config_diff(old, new)) == 2
+    new["attacker"]["settings"]["attacker"]["model_id"] = "other"
+    assert config_diff(old, new) == ['attacker.settings.attacker.model_id: "m" -> "other"']
+    # Other code fields (e.g. package versions elsewhere) are not ignored.
+    assert config_diff({"code": {"other": 1}}, {"code": {"other": 2}}) == ["code.other: 1 -> 2"]
 
 
 class RecordingSkillFile(FixedSkillFile):

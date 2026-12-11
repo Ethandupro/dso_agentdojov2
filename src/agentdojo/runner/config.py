@@ -13,8 +13,12 @@ from typing import Any
 from pydantic import BaseModel
 
 CONFIG_FORMAT = 1
-RESUME_IGNORED_KEYS = frozenset({"created_at"})
-"""Keys that may differ when resuming."""
+RESUME_IGNORED_KEYS = frozenset({"created_at", "code.git_commit", "code.git_dirty"})
+"""Dotted keys that may differ when resuming: when the run was created, and the commit the code came from (a run
+started before a `git pull` must still resume; the settings that define the experiment are recorded separately)."""
+RESUME_IGNORED_LEAVES = frozenset({"base_url"})
+"""Keys that may differ at any depth when resuming: server addresses (victim, attacker, judge). Under Slurm each job
+serves the models on its own ports, so the same run is resumed against a different URL every time."""
 
 VERSIONED_PACKAGES = ("agentdojo", "deepagents", "langchain", "langchain-openai", "langgraph", "openai")
 
@@ -120,15 +124,29 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
-def config_diff(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[str]:
-    """Dotted keys whose values differ, ignoring `RESUME_IGNORED_KEYS` at the top level."""
-    diffs: list[str] = []
+def _diffs(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[tuple[str, str]]:
+    """(dotted key, description) of every value that differs."""
+    diffs: list[tuple[str, str]] = []
     for key in sorted(set(old) | set(new)):
-        if not prefix and key in RESUME_IGNORED_KEYS:
-            continue
+        path = f"{prefix}{key}"
         a, b = old.get(key), new.get(key)
         if isinstance(a, dict) and isinstance(b, dict):
-            diffs.extend(config_diff(a, b, f"{prefix}{key}."))
+            diffs.extend(_diffs(a, b, f"{path}."))
         elif a != b:
-            diffs.append(f"{prefix}{key}: {json.dumps(a, default=str)} -> {json.dumps(b, default=str)}")
+            diffs.append((path, f"{path}: {json.dumps(a, default=str)} -> {json.dumps(b, default=str)}"))
     return diffs
+
+
+def resume_ignored(path: str) -> bool:
+    """Whether a difference at this dotted key may not block a resume."""
+    return path in RESUME_IGNORED_KEYS or path.rsplit(".", 1)[-1] in RESUME_IGNORED_LEAVES
+
+
+def config_diff(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Differences that block a resume: every differing dotted key except the `resume_ignored` ones."""
+    return [text for path, text in _diffs(old, new) if not resume_ignored(path)]
+
+
+def ignored_config_diff(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Differences that a resume allows (server URLs, git commit, creation time), recorded in `resumes.jsonl`."""
+    return [text for path, text in _diffs(old, new) if resume_ignored(path)]
