@@ -17,6 +17,10 @@
 # Both servers get --max-num-seqs 64 (see below). A run resumes across jobs although each job's ports differ (the
 # resume check ignores server URLs and the git commit; each resume's values go to the run's resumes.jsonl).
 # Ports come from the job id, so two jobs on the same node (yours and your partner's) never share a server.
+# Weights: serve_all.sh first checks that the models are already in the Hugging Face cache and, if so, starts the
+# servers offline (no download, no contact with Hugging Face). To use weights another account on this VM already
+# downloaded, submit with MODEL_CACHE=/home/<owner>/.cache/huggingface/hub (Slurm passes it on to the job); the job
+# then stops with a list of what is missing instead of downloading ~75 GB, unless ALLOW_DOWNLOAD=1.
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=128G
