@@ -60,7 +60,7 @@ bash local_victim/serve_vllm.sh                      # Qwen/Qwen3.5-27B
 # MODEL=Qwen/Qwen3-32B bash local_victim/serve_vllm.sh
 ```
 
-The first start downloads the weights. It is ready when the log shows `Application startup complete`. The script
+The first start downloads the weights (`serve_all.sh` checks the cache first and starts offline when every model is already there; see "Weights already on disk" below). It is ready when the log shows `Application startup complete`. The script
 writes the model, vLLM, PyTorch and GPU versions to `~/vllm_logs/server_<time>.txt`; keep that file with the results.
 
 Smoke test, in another shell (checks that a tool call comes back parsed, not as text):
@@ -194,3 +194,24 @@ so its checker log does not record `injection_survival`; the experiment runner w
   benchmark.
 - The benchmark CLI's `--checker` uses `skillfile_evolution/skill_files/S0_checker.md` (S0 as written for the old
   external checker).
+
+## Weights already on disk (no download)
+
+`serve_all.sh` (and so `slurm/run_condition.sbatch`) runs `local_victim/check_models.sh` before it starts anything. If every
+model it needs is complete in the Hugging Face cache, the servers start with `HF_HUB_OFFLINE=1`: nothing is downloaded
+and Hugging Face is not contacted. If something is missing it prints a `MISSING` line per model and downloads it into
+your own cache, as before.
+
+To use the weights another account on the same VM already has (instead of downloading a second ~75 GB copy), point
+`MODEL_CACHE` at that account's hub cache. The owner must let you read it once:
+
+```bash
+# run by the OWNER of the cache (only lets others walk into these folders and read the model files)
+chmod o+x ~ ~/.cache ~/.cache/huggingface ~/.cache/huggingface/hub
+chmod -R o+rX ~/.cache/huggingface/hub/models--mistralai--Magistral-Small-2509 \
+  ~/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B ~/.cache/huggingface/hub/models--z-lab--Qwen3.8-27B-DFlash2
+```
+
+Then, from the other account: `MODEL_CACHE=/home/<owner>/.cache/huggingface/hub bash local_victim/serve_all.sh`.
+With `MODEL_CACHE` set, a missing model stops the start with a clear message instead of downloading;
+`ALLOW_DOWNLOAD=1` downloads into your own cache instead. `CHECK_CACHE=0` turns the check off.

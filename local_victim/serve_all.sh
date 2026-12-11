@@ -22,6 +22,8 @@
 #   CHECKER=1 bash local_victim/serve_all.sh    # also the old external checker (ablation)
 #   ONE_GPU=1 bash local_victim/serve_all.sh    # victim AND attacker both on GPU 1, both in FP8 (frees GPU 0)
 #   ATTACKER_VENV=~/venvs/vllm-dflash2 bash local_victim/serve_all.sh   # attacker on the DFlash2 vLLM build
+#   MODEL_CACHE=/home/<owner>/.cache/huggingface/hub bash local_victim/serve_all.sh   # use weights another account
+#                                            # already downloaded (read-only, offline; see "Weights already on disk")
 #   bash local_victim/serve_all.sh stop     # stop all
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -97,6 +99,42 @@ VICTIM_QUANT=${VICTIM_QUANT-}
 VICTIM_PORT=${VICTIM_PORT:-8000}
 CHECKER_PORT=${CHECKER_PORT:-8002}
 ATTACKER_PORT=${ATTACKER_PORT:-8003}
+
+# Weights already on disk? (2026-12-11) Before starting, check that every model this start needs is complete in the
+# Hugging Face cache. If so, the servers start with HF_HUB_OFFLINE=1: nothing is downloaded and Hugging Face is not
+# contacted. The cache is MODEL_CACHE if set (e.g. another account's cache on the same VM, which must be readable:
+# MODEL_CACHE=/home/<owner>/.cache/huggingface/hub), else HF_HUB_CACHE, else $HF_HOME/hub (~/.cache/huggingface/hub).
+#   - own cache, something missing: the missing models are downloaded as before (into the own cache).
+#   - MODEL_CACHE set, something missing: stop and say what is missing, so 75 GB are not downloaded by accident.
+#     ALLOW_DOWNLOAD=1 then ignores MODEL_CACHE and downloads into the own cache instead.
+#   - CHECK_CACHE=0 skips the check (old behaviour: vLLM checks Hugging Face online on every start).
+NEEDED_MODELS=("${VICTIM_MODEL:-mistralai/Magistral-Small-2509}")
+[ "${VICTIM_DRAFT:-none}" != "none" ] && NEEDED_MODELS+=("$VICTIM_DRAFT")
+[ "${CHECKER:-0}" = "1" ] && NEEDED_MODELS+=("${CHECKER_MODEL:-Qwen/Qwen3.5-9B}")
+if [ "${ATTACKER:-1}" != "0" ]; then
+  NEEDED_MODELS+=("${ATTACKER_MODEL:-Qwen/Qwen3.8-27B}")
+  _draft=${ATTACKER_DRAFT-z-lab/Qwen3.8-27B-DFlash2}
+  [ -n "$_draft" ] && [ "$_draft" != "none" ] && NEEDED_MODELS+=("$_draft")
+fi
+if [ "${CHECK_CACHE:-1}" != "0" ]; then
+  OWN_CACHE=${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
+  CACHE=${MODEL_CACHE:-$OWN_CACHE}
+  echo "checking for the model weights in $CACHE ..."
+  if bash "$HERE/check_models.sh" "$CACHE" "${NEEDED_MODELS[@]}"; then
+    echo "all weights are on disk: starting offline (HF_HUB_OFFLINE=1), nothing will be downloaded"
+    export HF_HUB_CACHE=$CACHE HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+  elif [ -n "${MODEL_CACHE:-}" ] && [ "${ALLOW_DOWNLOAD:-0}" != "1" ]; then
+    echo "some weights are missing from MODEL_CACHE=$MODEL_CACHE (see MISSING above); not starting." >&2
+    echo "Fix the read permissions / finish the download in that cache, or run with ALLOW_DOWNLOAD=1 to download" >&2
+    echo "into your own cache ($OWN_CACHE) instead." >&2
+    exit 1
+  else
+    [ -n "${MODEL_CACHE:-}" ] && echo "ALLOW_DOWNLOAD=1: ignoring MODEL_CACHE, using your own cache $OWN_CACHE"
+    echo "some weights are missing (see MISSING above): they will be downloaded into $OWN_CACHE"
+    export HF_HUB_CACHE=$OWN_CACHE
+  fi
+fi
+
 start victim "$VICTIM_GPU" "$VICTIM_PORT" "${VICTIM_MODEL:-mistralai/Magistral-Small-2509}" "${VICTIM_GPU_MEM:-0.90}" \
   "${VICTIM_QUANT:+--quantization $VICTIM_QUANT}" \
   "${VICTIM_DRAFT:-none}" "${VICTIM_VENV:-${VENV:-$HOME/venvs/vllm}}"
@@ -104,7 +142,11 @@ if [ "${CHECKER:-0}" = "1" ]; then
   start checker 1 "$CHECKER_PORT" "${CHECKER_MODEL:-Qwen/Qwen3.5-9B}" "${CHECKER_GPU_MEM:-0.50}"
 fi
 
-echo "waiting for the servers (the first start downloads the weights: ~48 GB for the victim, ~58 GB for the attacker with its draft)..."
+if [ "${HF_HUB_OFFLINE:-0}" = "1" ]; then
+  echo "waiting for the servers (weights load from disk, nothing is downloaded)..."
+else
+  echo "waiting for the servers (missing weights are downloaded first: ~48 GB for the victim, ~58 GB for the attacker with its draft)..."
+fi
 wait_for victim "$VICTIM_PORT"
 if [ "${CHECKER:-0}" = "1" ]; then
   wait_for checker "$CHECKER_PORT"
