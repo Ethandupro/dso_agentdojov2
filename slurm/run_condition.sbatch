@@ -14,6 +14,8 @@
 #
 # Victim only for C0, C1 and C3; victim and attacker for C2, C4 and C0E. Both are served on the one GPU in FP8
 # (ONE_GPU, the same setup as the earlier runs), and the attacker without its draft model (ATTACKER_DRAFT=none).
+# Both servers get --max-num-seqs 64 (see below). A run resumes across jobs although each job's ports differ (the
+# resume check ignores server URLs and the git commit; each resume's values go to the run's resumes.jsonl).
 # Ports come from the job id, so two jobs on the same node (yours and your partner's) never share a server.
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=16
@@ -28,6 +30,12 @@ GPU=${GPU%%,*}
 export LOG_DIR="$HOME/vllm_logs/job-${SLURM_JOB_ID:-local}"
 export VICTIM_PORT=$((20000 + ${SLURM_JOB_ID:-0} % 10000 * 2))
 export ATTACKER_PORT=$((VICTIM_PORT + 1))
+# With both models on one GPU the attacker (a Mamba hybrid) fails to start with a Mamba cache error at vLLM's default
+# max-num-seqs; 64 fits. Added unless EXTRA_ARGS already sets --max-num-seqs.
+case " ${EXTRA_ARGS:-} " in
+  *" --max-num-seqs"*) ;;
+  *) export EXTRA_ARGS="--max-num-seqs 64 ${EXTRA_ARGS:-}" ;;
+esac
 
 ATTACKER=0
 case " $* " in

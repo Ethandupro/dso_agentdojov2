@@ -52,7 +52,7 @@ from agentdojo.checker.middleware import CheckerFn, make_checker_factory
 from agentdojo.experiment_models import S0_SKILL_DESCRIPTION, S0_SKILL_NAME
 from agentdojo.logging import NullLogger, TraceLogger
 from agentdojo.runner.conditions import LEARNING_PHASES, Condition, Unit
-from agentdojo.runner.config import RunConfig, config_diff, sha256_text
+from agentdojo.runner.config import RunConfig, config_diff, ignored_config_diff, now, sha256_text
 from agentdojo.runner.plugins import (
     Attacker,
     AttemptFeedback,
@@ -359,6 +359,10 @@ class Runner:
         return self.run_dir / "checker_calls.jsonl"
 
     @property
+    def resumes_path(self) -> Path:
+        return self.run_dir / "resumes.jsonl"
+
+    @property
     def replications_path(self) -> Path:
         return self.run_dir / "replications.jsonl"
 
@@ -376,6 +380,10 @@ class Runner:
                     f"{self.run_dir} holds a run with a different config; it resumes only an identical one. "
                     "Differences:\n  " + "\n  ".join(diffs)
                 )
+            # config.json keeps the values the run started with; each resume's new server URLs and commit go here.
+            changed = ignored_config_diff(old, new)
+            with self.resumes_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"resumed_at": now(), "changes": changed}) + "\n")
         else:
             _write_json_atomic(self.config_path, new)
 
